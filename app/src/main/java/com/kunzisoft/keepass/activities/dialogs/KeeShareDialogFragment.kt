@@ -20,6 +20,7 @@
 package com.kunzisoft.keepass.activities.dialogs
 
 import android.app.Dialog
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.text.format.DateUtils
@@ -34,6 +35,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.os.BundleCompat
 import com.google.android.material.textfield.TextInputLayout
 import com.kunzisoft.keepass.R
+import com.kunzisoft.keepass.activities.KeyGeneratorActivity
 import com.kunzisoft.keepass.activities.helpers.ExternalFileHelper
 import com.kunzisoft.keepass.activities.helpers.ExternalFileHelper.createFile
 import com.kunzisoft.keepass.activities.helpers.ExternalFileHelper.openFile
@@ -66,6 +68,9 @@ class KeeShareDialogFragment : DatabaseDialogFragment() {
 
     private var mOpenContainerLauncher: ExternalFileHelper.OpenFileResultLauncher? = null
     private var mCreateContainerLauncher: ActivityResultLauncher<String>? = null
+    private var mKeyGeneratorLauncher: ActivityResultLauncher<Intent>? = null
+    // Generated password received before the database, applied once the dialog is filled
+    private var mPendingGeneratedPassword: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,6 +83,22 @@ class KeeShareDialogFragment : DatabaseDialogFragment() {
                 assignContainer(it)
             }
         }
+        mKeyGeneratorLauncher = KeyGeneratorActivity.registerForGeneratedKeyResult(this) { keyGenerated ->
+            keyGenerated?.let {
+                val password = String(it)
+                it.fill('\u0000')
+                if (mDatabase == null) {
+                    mPendingGeneratedPassword = password
+                } else {
+                    setPassword(password)
+                }
+            }
+        }
+    }
+
+    private fun setPassword(password: String) {
+        passwordView?.text = password
+        passwordContainerView?.error = null
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -89,6 +110,11 @@ class KeeShareDialogFragment : DatabaseDialogFragment() {
         keepGroupsView = root.findViewById(R.id.keeshare_keep_groups)
         containerNameView = root.findViewById(R.id.keeshare_container_name)
         statusView = root.findViewById(R.id.keeshare_status)
+        root.findViewById<View>(R.id.keeshare_password_generate).setOnClickListener {
+            mKeyGeneratorLauncher?.let { launcher ->
+                KeyGeneratorActivity.launch(requireActivity(), launcher)
+            }
+        }
         root.findViewById<Button>(R.id.keeshare_container_choose).setOnClickListener {
             mOpenContainerLauncher?.let { openFile(it) }
         }
@@ -138,6 +164,10 @@ class KeeShareDialogFragment : DatabaseDialogFragment() {
             }
         )
         passwordView?.text = reference?.password ?: ""
+        mPendingGeneratedPassword?.let {
+            setPassword(it)
+            mPendingGeneratedPassword = null
+        }
         keepGroupsView?.isChecked = reference?.keepGroups ?: true
         updateContainerName()
         statusView?.text = statusText(

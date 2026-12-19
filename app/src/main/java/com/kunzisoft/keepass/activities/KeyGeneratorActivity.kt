@@ -6,6 +6,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.result.ActivityResultCaller
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -127,10 +128,10 @@ class KeyGeneratorActivity : DatabaseLockActivity() {
         private const val KEY_GENERATED_FRAGMENT_TAG = "KEY_GENERATED_FRAGMENT_TAG"
 
         fun registerForGeneratedKeyResult(
-            activity: FragmentActivity,
+            caller: ActivityResultCaller,
             keyGeneratedListener: (CharArray?) -> Unit
         ): ActivityResultLauncher<Intent> {
-            return activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            return caller.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                 if (result.resultCode == RESULT_OK) {
                     keyGeneratedListener.invoke(
                         result.data?.getCharArrayExtra(KEY_GENERATED)
