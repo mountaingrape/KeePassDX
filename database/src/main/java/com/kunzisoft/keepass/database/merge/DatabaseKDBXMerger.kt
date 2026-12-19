@@ -44,6 +44,20 @@ class DatabaseKDBXMerger(private var database: DatabaseKDBX) {
     var isRAMSufficient: (memoryWanted: ULong) -> Boolean = { true }
 
     /**
+     * Group of the current database in which the root of the database to merge is merged
+     * (KeeShare synchronization). When set:
+     *  - the root group to merge is mapped to this group, whatever its UUID,
+     *  - the properties of this group (name, custom data with the KeeShare reference...) are kept,
+     *  - the database settings and the database custom data are not merged,
+     *  - a node is only relocated if its location changed more recently in the database to merge,
+     *  - the deleted objects to merge are added to the current database.
+     */
+    var targetGroup: GroupKDBX? = null
+
+    private val isScoped: Boolean
+        get() = targetGroup != null
+
+    /**
      * Merge a KDB database in a KDBX database, by default all data are copied from the KDB
      */
     fun merge(databaseToMerge: DatabaseKDB) {
@@ -189,7 +203,92 @@ class DatabaseKDBXMerger(private var database: DatabaseKDBX) {
      */
     fun merge(databaseToMerge: DatabaseKDBX) {
 
-        // Merge settings
+        if (!isScoped) {
+            mergeSettings(databaseToMerge)
+        }
+
+        val rootGroup = database.rootGroup
+        val rootGroupId = rootGroup?.nodeId
+        val rootGroupToMerge = databaseToMerge.rootGroup
+        val rootGroupIdToMerge = rootGroupToMerge?.nodeId
+
+        if (rootGroupId == null || rootGroupIdToMerge == null) {
+            throw IOException("Database is not open")
+        }
+
+        val scopedGroup = targetGroup?.let { database.getGroupById(it.nodeId) }
+        if (isScoped && scopedGroup == null) {
+            throw IOException("Target group of the merge is not in the database")
+        }
+
+        if (scopedGroup != null) {
+            // The root of the shared container is the shared group
+            if (rootGroupIdToMerge != scopedGroup.nodeId) {
+                databaseToMerge.removeGroupIndex(rootGroupToMerge)
+                rootGroupToMerge.nodeId = scopedGroup.nodeId
+                databaseToMerge.addGroupIndex(rootGroupToMerge)
+            }
+        } else {
+            // UUID of the root group to merge is unknown
+            if (database.getGroupById(rootGroupIdToMerge) == null) {
+                // Change it to copy children database root
+                databaseToMerge.removeGroupIndex(rootGroupToMerge)
+                rootGroupToMerge.nodeId = rootGroupId
+                databaseToMerge.addGroupIndex(rootGroupToMerge)
+            }
+            // Merge root group
+            if (rootGroup.lastModificationTime.isBefore(rootGroupToMerge.lastModificationTime)) {
+                rootGroup.updateWith(rootGroupToMerge, updateParents = false)
+            }
+        }
+
+        // Merge children
+        rootGroupToMerge.doForEachChild(
+            object : NodeHandler<EntryKDBX>() {
+                override fun operate(node: EntryKDBX): Boolean {
+                    mergeEntry(node, databaseToMerge)
+                    return true
+                }
+            },
+            object : NodeHandler<GroupKDBX>() {
+                override fun operate(node: GroupKDBX): Boolean {
+                    mergeGroup(node, databaseToMerge)
+                    return true
+                }
+            }
+        )
+
+        // Merge custom data in database header
+        if (!isScoped) {
+            mergeCustomData(database.customData, databaseToMerge.customData)
+        }
+
+        mergeIcons(databaseToMerge)
+
+        // Manage deleted objects
+        val deletedObjects = databaseToMerge.deletedObjects
+        deletedObjects.forEach { deletedObject ->
+            deleteEntry(deletedObject)
+            deleteGroup(deletedObject, deletedObjects)
+            deleteIcon(deletedObject)
+            // Attachments are removed and optimized during the database save
+        }
+        if (isScoped) {
+            // Keep the deletions to propagate them to the other shares
+            deletedObjects.forEach { deletedObject ->
+                val currentDeletedObject = database.getDeletedObject(NodeIdUUID(deletedObject.uuid))
+                if (currentDeletedObject == null) {
+                    database.addDeletedObject(
+                        DeletedObject(deletedObject.uuid, DateInstant(deletedObject.deletionTime))
+                    )
+                } else if (currentDeletedObject.deletionTime.isBefore(deletedObject.deletionTime)) {
+                    currentDeletedObject.deletionTime = DateInstant(deletedObject.deletionTime)
+                }
+            }
+        }
+    }
+
+    private fun mergeSettings(databaseToMerge: DatabaseKDBX) {
         if (database.nameChanged.isBefore(databaseToMerge.nameChanged)) {
             database.name = databaseToMerge.name
             database.nameChanged = databaseToMerge.nameChanged
@@ -226,48 +325,9 @@ class DatabaseKDBXMerger(private var database: DatabaseKDBX) {
             database.kdfEngine = databaseToMerge.kdfEngine
             database.settingsChanged = databaseToMerge.settingsChanged
         }
+    }
 
-        val rootGroup = database.rootGroup
-        val rootGroupId = rootGroup?.nodeId
-        val rootGroupToMerge = databaseToMerge.rootGroup
-        val rootGroupIdToMerge = rootGroupToMerge?.nodeId
-
-        if (rootGroupId == null || rootGroupIdToMerge == null) {
-            throw IOException("Database is not open")
-        }
-
-        // UUID of the root group to merge is unknown
-        if (database.getGroupById(rootGroupIdToMerge) == null) {
-            // Change it to copy children database root
-            databaseToMerge.removeGroupIndex(rootGroupToMerge)
-            rootGroupToMerge.nodeId = rootGroupId
-            databaseToMerge.addGroupIndex(rootGroupToMerge)
-        }
-
-        // Merge root group
-        if (rootGroup.lastModificationTime.isBefore(rootGroupToMerge.lastModificationTime)) {
-            rootGroup.updateWith(rootGroupToMerge, updateParents = false)
-        }
-        // Merge children
-        rootGroupToMerge.doForEachChild(
-            object : NodeHandler<EntryKDBX>() {
-                override fun operate(node: EntryKDBX): Boolean {
-                    mergeEntry(node, databaseToMerge)
-                    return true
-                }
-            },
-            object : NodeHandler<GroupKDBX>() {
-                override fun operate(node: GroupKDBX): Boolean {
-                    mergeGroup(node, databaseToMerge)
-                    return true
-                }
-            }
-        )
-
-        // Merge custom data in database header
-        mergeCustomData(database.customData, databaseToMerge.customData)
-
-        // Merge icons
+    private fun mergeIcons(databaseToMerge: DatabaseKDBX) {
         databaseToMerge.iconsManager.doForEachCustomIcon { iconImageCustom, binaryData ->
             val customIconUuid = iconImageCustom.uuid
             // If custom icon not present, add it
@@ -299,15 +359,6 @@ class DatabaseKDBXMerger(private var database: DatabaseKDBX) {
                     customIcon.updateWith(customIconToMerge)
                 }
             }
-        }
-
-        // Manage deleted objects
-        val deletedObjects = databaseToMerge.deletedObjects
-        deletedObjects.forEach { deletedObject ->
-            deleteEntry(deletedObject)
-            deleteGroup(deletedObject, deletedObjects)
-            deleteIcon(deletedObject)
-            // Attachments are removed and optimized during the database save
         }
     }
 
@@ -468,61 +519,67 @@ class DatabaseKDBXMerger(private var database: DatabaseKDBX) {
         databaseToMerge.getEntryById(entryId)?.let { srcEntryToMerge ->
             // Retrieve parent in current database
             val parentEntryToMerge: GroupKDBX = getAttachedParent(srcEntryToMerge.parent)
-            val entryToMerge = EntryKDBX().apply {
-                updateWith(srcEntryToMerge, copyHistory = true, updateParents = false)
-            }
-
-            // Copy attachments in main pool
-            val newAttachments = mutableListOf<Attachment>()
-            entryToMerge.getAttachments(databaseToMerge.attachmentPool).forEach { attachment ->
-                val binarySize = attachment.binaryData.getSize()
-                val binaryData = database.buildNewBinaryAttachment(
-                    isRAMSufficient.invoke(binarySize.toULong()),
-                    attachment.binaryData.isCompressed,
-                    attachment.binaryData.isProtected
-                )
-                attachment.binaryData.getInputDataStream(databaseToMerge.binaryCache).use { inputStream ->
-                    binaryData.getOutputDataStream(database.binaryCache).use { outputStream ->
-                        inputStream.readAllBytes { buffer ->
-                            outputStream.write(buffer)
-                        }
-                    }
-                }
-                newAttachments.add(Attachment(attachment.name, binaryData))
-            }
-            entryToMerge.removeAttachments()
-            newAttachments.forEach { newAttachment ->
-                entryToMerge.putAttachment(newAttachment, database.attachmentPool)
-            }
+            // Copy the entry, its history and all the attachments in the main pool
+            val entryToMerge = EntryKDBXCopier.copy(
+                srcEntryToMerge,
+                databaseToMerge,
+                database,
+                isRAMSufficient
+            )
 
             if (entry == null) {
                 // If it's a deleted object, but another instance was updated
                 // If entry parent to add exists and in current database
                 if ((deletedObject == null
-                    || deletedObject.deletionTime.isBefore(entryToMerge.lastModificationTime))) {
+                    || deletedObject.deletionTime.isBeforeSecond(entryToMerge.lastModificationTime))) {
                     database.addEntryTo(entryToMerge, parentEntryToMerge)
                 }
             } else {
                 // Merge independently custom data
                 mergeCustomData(entry.customData, entryToMerge.customData)
                 // Merge by modification time
-                if (entry.lastModificationTime.isBefore(entryToMerge.lastModificationTime)) {
+                if (entry.lastModificationTime.isBeforeSecond(entryToMerge.lastModificationTime)) {
+                    val locationChanged = DateInstant(entry.locationChanged)
                     // Update entry with databaseEntryToMerge and merge history
                     entryToMerge.addHistoryFrom(entry)
                     entry.updateWith(entryToMerge, copyHistory = true, updateParents = false)
                     // Move the current entry to the verified location
-                    database.removeEntryFrom(entry, entry.parent)
-                    database.addEntryTo(entry, parentEntryToMerge)
-                } else if (entry.lastModificationTime.isAfter(entryToMerge.lastModificationTime)) {
+                    if (!isScoped || locationChanged.isBeforeSecond(entryToMerge.locationChanged)) {
+                        moveEntry(entry, parentEntryToMerge)
+                    } else {
+                        entry.locationChanged = locationChanged
+                    }
+                } else if (entry.lastModificationTime.isAfterSecond(entryToMerge.lastModificationTime)) {
                     // Don't touch the location but update the entry history
                     entry.addHistoryFrom(entryToMerge)
-                } else if (entry.lastModificationTime.isEquals(entryToMerge.lastModificationTime)) {
+                } else if (entry.lastModificationTime.isEqualsSecond(entryToMerge.lastModificationTime)) {
                     // If it's the same modification time, simply move entry to the right location,
                     // Current entry and entry to merge are normally the same
-                    database.removeEntryFrom(entry, entry.parent)
-                    database.addEntryTo(entry, parentEntryToMerge)
+                    if (!isScoped) {
+                        moveEntry(entry, parentEntryToMerge)
+                    } else if (entry.locationChanged.isBeforeSecond(entryToMerge.locationChanged)) {
+                        moveEntry(entry, parentEntryToMerge)
+                        entry.locationChanged = DateInstant(entryToMerge.locationChanged)
+                    }
                 }
             }
+        }
+    }
+
+    private fun moveEntry(entry: EntryKDBX, parent: GroupKDBX) {
+        if (entry.parent?.nodeId != parent.nodeId) {
+            database.removeEntryFrom(entry, entry.parent)
+            database.addEntryTo(entry, parent)
+        }
+    }
+
+    private fun moveGroup(group: GroupKDBX, parent: GroupKDBX) {
+        // Never move a group inside itself
+        if (group.parent?.nodeId != parent.nodeId
+            && group.nodeId != parent.nodeId
+            && !parent.isContainedIn(group)) {
+            database.removeGroupFrom(group, group.parent)
+            database.addGroupTo(group, parent)
         }
     }
 
@@ -556,6 +613,9 @@ class DatabaseKDBXMerger(private var database: DatabaseKDBX) {
      */
     private fun mergeGroup(nodeToMerge: GroupKDBX, databaseToMerge: DatabaseKDBX) {
         val groupId = nodeToMerge.nodeId
+        // The properties of the shared group are never changed by a share
+        if (isScoped && groupId == targetGroup?.nodeId)
+            return
         val group = database.getGroupById(groupId)
         val deletedObject = database.getDeletedObject(groupId)
 
@@ -569,26 +629,49 @@ class DatabaseKDBXMerger(private var database: DatabaseKDBX) {
             if (group == null) {
                 // If group parent to add exists and in current database
                 if ((deletedObject == null
-                    || deletedObject.deletionTime.isBefore(groupToMerge.lastModificationTime))) {
+                    || deletedObject.deletionTime.isBeforeSecond(groupToMerge.lastModificationTime))) {
                     database.addGroupTo(groupToMerge, parentGroupToMerge)
                 }
             } else {
                 // Merge independently custom data
                 mergeCustomData(group.customData, groupToMerge.customData)
                 // Merge by modification time
-                if (group.lastModificationTime.isBefore(groupToMerge.lastModificationTime)) {
+                if (group.lastModificationTime.isBeforeSecond(groupToMerge.lastModificationTime)) {
+                    val locationChanged = DateInstant(group.locationChanged)
+                    val customData = CustomData(group.customData)
                     group.updateWith(groupToMerge, updateParents = false)
+                    // Custom data already merged independently
+                    group.customData = customData
                     // Update the current group location to the verified one
-                    database.removeGroupFrom(group, group.parent)
-                    database.addGroupTo(group, parentGroupToMerge)
-                } else if (group.lastModificationTime.isAfter(group.lastModificationTime)) {
-                    // Don't touch the location
-                } else if (group.lastModificationTime.isEquals(groupToMerge.lastModificationTime)) {
+                    if (!isScoped || locationChanged.isBeforeSecond(groupToMerge.locationChanged)) {
+                        moveGroup(group, parentGroupToMerge)
+                    } else {
+                        group.locationChanged = locationChanged
+                    }
+                } else if (group.lastModificationTime.isEqualsSecond(groupToMerge.lastModificationTime)) {
                     // If it's the same modification time, simply move group to the right location
-                    database.removeGroupFrom(group, group.parent)
-                    database.addGroupTo(group, parentGroupToMerge)
+                    if (!isScoped) {
+                        moveGroup(group, parentGroupToMerge)
+                    } else if (group.locationChanged.isBeforeSecond(groupToMerge.locationChanged)) {
+                        moveGroup(group, parentGroupToMerge)
+                        group.locationChanged = DateInstant(groupToMerge.locationChanged)
+                    }
                 }
+                // Else, don't touch the location
             }
         }
     }
+
+    /*
+     * Times are stored with a second precision in the database files,
+     * but can contain milliseconds in memory, compare them at the second level
+     * to recognize the same node written and read again.
+     */
+    private fun DateInstant.seconds(): Long = toMilliseconds().floorDiv(1000L)
+
+    private fun DateInstant.isBeforeSecond(other: DateInstant): Boolean = seconds() < other.seconds()
+
+    private fun DateInstant.isAfterSecond(other: DateInstant): Boolean = seconds() > other.seconds()
+
+    private fun DateInstant.isEqualsSecond(other: DateInstant): Boolean = seconds() == other.seconds()
 }

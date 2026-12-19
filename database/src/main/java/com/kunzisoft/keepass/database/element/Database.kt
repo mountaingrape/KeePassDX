@@ -22,6 +22,8 @@ package com.kunzisoft.keepass.database.element
 import android.util.Log
 import com.kunzisoft.keepass.database.crypto.EncryptionAlgorithm
 import com.kunzisoft.keepass.database.crypto.kdf.KdfEngine
+import com.kunzisoft.keepass.database.crypto.kdf.KdfFactory
+import com.kunzisoft.keepass.database.crypto.kdf.KdfParameters
 import com.kunzisoft.keepass.database.crypto.kdf.Limits
 import com.kunzisoft.keepass.database.element.binary.AttachmentPool
 import com.kunzisoft.keepass.database.element.binary.BinaryCache
@@ -42,6 +44,7 @@ import com.kunzisoft.keepass.database.exception.DatabaseException
 import com.kunzisoft.keepass.database.exception.DatabaseInputException
 import com.kunzisoft.keepass.database.exception.DatabaseOutputException
 import com.kunzisoft.keepass.database.exception.FileNotFoundDatabaseException
+import com.kunzisoft.keepass.database.exception.HardwareKeyDatabaseException
 import com.kunzisoft.keepass.database.exception.MergeDatabaseKDBException
 import com.kunzisoft.keepass.database.exception.SignatureDatabaseException
 import com.kunzisoft.keepass.database.file.DatabaseHeaderKDB
@@ -52,6 +55,9 @@ import com.kunzisoft.keepass.database.file.input.DatabaseInputKDBX
 import com.kunzisoft.keepass.database.file.output.DatabaseOutputKDB
 import com.kunzisoft.keepass.database.file.output.DatabaseOutputKDBX
 import com.kunzisoft.keepass.database.merge.DatabaseKDBXMerger
+import com.kunzisoft.keepass.database.keeshare.KeeShareContainer
+import com.kunzisoft.keepass.database.keeshare.KeeShareImportResult
+import com.kunzisoft.keepass.database.keeshare.KeeShareReference
 import com.kunzisoft.keepass.hardware.HardwareKey
 import com.kunzisoft.keepass.tasks.ProgressTaskUpdater
 import com.kunzisoft.keepass.utils.SingletonHolder
@@ -696,6 +702,173 @@ open class Database {
             throw DatabaseInputException(e)
         } finally {
             databaseToMerge.clearAndClose()
+        }
+    }
+
+    /**
+     * Groups of the database with an active KeeShare reference (KDBX only)
+     */
+    fun getKeeShareGroups(): List<Pair<Group, KeeShareReference>> {
+        val databaseKDBX = mDatabaseKDBX ?: return emptyList()
+        return databaseKDBX.getGroupIndexes().mapNotNull { groupKDBX ->
+            if (databaseKDBX.isInRecycleBin(groupKDBX))
+                return@mapNotNull null
+            KeeShareReference.fromCustomData(groupKDBX.customData)?.let { reference ->
+                if (reference.isActive) Pair(Group(groupKDBX), reference) else null
+            }
+        }
+    }
+
+    fun getKeeShareReference(group: Group): KeeShareReference? {
+        return group.groupKDBX?.customData?.let { KeeShareReference.fromCustomData(it) }
+    }
+
+    /**
+     * Fingerprint of the content shared by [group], comparable with the one returned
+     * by [importKeeShareContainer] to know if the container must be exported
+     */
+    fun getKeeShareFingerprint(group: Group, reference: KeeShareReference): String? {
+        val databaseKDBX = mDatabaseKDBX ?: return null
+        val groupKDBX = group.groupKDBX?.let { databaseKDBX.getGroupById(it.nodeId) } ?: return null
+        return KeeShareContainer.fingerprint(databaseKDBX, groupKDBX, reference.keepGroups)
+    }
+
+    /**
+     * Read the KeeShare container in [containerStream] and, if the reference imports,
+     * merge it in [group] (KeeShare synchronization, only the group is modified).
+     */
+    @Throws(DatabaseException::class)
+    fun importKeeShareContainer(
+        group: Group,
+        reference: KeeShareReference,
+        containerStream: InputStream,
+        limits: Limits
+    ): KeeShareImportResult {
+        val databaseKDBX = mDatabaseKDBX ?: throw MergeDatabaseKDBException()
+        val groupKDBX = group.groupKDBX?.let { databaseKDBX.getGroupById(it.nodeId) }
+            ?: throw DatabaseInputException("KeeShare group not found")
+        val containerKDBX = DatabaseKDBX()
+        return preservingKdfParameters {
+            try {
+                readDatabaseStream(containerStream,
+                    { _ -> throw MergeDatabaseKDBException() },
+                    { databaseInputStream ->
+                        DatabaseInputKDBX(containerKDBX).apply {
+                            setLimits(limits)
+                            setMethodToCheckMemoryForBinary { memoryWanted ->
+                                limits.isMemorySufficientForBinary(memoryWanted)
+                            }
+                        }.openDatabase(databaseInputStream, null) {
+                            containerKDBX.deriveMasterKey(
+                                MasterCredential(reference.password.toCharArray()),
+                                NO_HARDWARE_KEY
+                            )
+                        }
+                    }
+                )
+                val containerRoot = containerKDBX.rootGroup
+                    ?: throw DatabaseInputException("KeeShare container without root")
+                val containerFingerprint = KeeShareContainer
+                    .fingerprint(containerKDBX, containerRoot, reference.keepGroups)
+                var databaseModified = false
+                if (reference.isImporting) {
+                    val root = databaseKDBX.rootGroup!!
+                    val before = KeeShareContainer.fingerprint(databaseKDBX, root, true)
+                    DatabaseKDBXMerger(databaseKDBX).apply {
+                        isRAMSufficient = { memoryWanted ->
+                            limits.isMemorySufficientForBinary(memoryWanted)
+                        }
+                        targetGroup = groupKDBX
+                    }.merge(containerKDBX)
+                    databaseModified =
+                        before != KeeShareContainer.fingerprint(databaseKDBX, root, true)
+                }
+                KeeShareImportResult(databaseModified, containerFingerprint)
+            } catch (e: Exception) {
+                Log.e(TAG, "Unable to import the KeeShare container", e)
+                if (e is DatabaseException)
+                    throw e
+                throw DatabaseInputException(e)
+            } finally {
+                containerKDBX.clearAll()
+            }
+        }
+    }
+
+    /**
+     * Write the content shared by [group] in a KeeShare container
+     */
+    @Throws(DatabaseException::class)
+    fun exportKeeShareContainer(
+        group: Group,
+        reference: KeeShareReference,
+        cacheFile: File,
+        containerOutputStream: () -> OutputStream?,
+        limits: Limits
+    ) {
+        val databaseKDBX = mDatabaseKDBX ?: throw MergeDatabaseKDBException()
+        val groupKDBX = group.groupKDBX?.let { databaseKDBX.getGroupById(it.nodeId) }
+            ?: throw DatabaseOutputException("KeeShare group not found")
+        preservingKdfParameters {
+            var containerKDBX: DatabaseKDBX? = null
+            try {
+                val container = KeeShareContainer.build(
+                    databaseKDBX, groupKDBX, reference.keepGroups
+                ) { memoryWanted ->
+                    limits.isMemorySufficientForBinary(memoryWanted)
+                }
+                containerKDBX = container
+                // Own key derivation parameters, never the ones of the main database
+                container.kdfEngine = KdfFactory.aesKdf
+                KdfFactory.aesKdf.parameters = KdfFactory.aesKdf.defaultParameters
+                KdfFactory.aesKdf.isParametersRandomized = false
+                cacheFile.outputStream().use { outputStream ->
+                    DatabaseOutputKDBX(container).writeDatabase(outputStream) {
+                        container.deriveMasterKey(
+                            MasterCredential(reference.password.toCharArray()),
+                            NO_HARDWARE_KEY
+                        )
+                    }
+                }
+                val outputStream = containerOutputStream.invoke()
+                    ?: throw DatabaseOutputException("Unable to open the KeeShare container")
+                outputStream.use { output ->
+                    cacheFile.inputStream().use { inputStream ->
+                        inputStream.readAllBytes { buffer ->
+                            output.write(buffer)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Unable to export the KeeShare container", e)
+                if (e is DatabaseException)
+                    throw e
+                throw DatabaseOutputException(e)
+            } finally {
+                containerKDBX?.clearAll()
+                cacheFile.delete()
+            }
+        }
+    }
+
+    /**
+     * Key derivation engines are shared instances, keep the parameters of the main database
+     * whatever the operations made on a secondary database
+     */
+    private fun <T> preservingKdfParameters(action: () -> T): T {
+        val engine = mDatabaseKDBX?.kdfEngine
+        // Copy, the parameters can be modified in place (KDBX 3.1 header)
+        val parameters = engine?.parameters?.let { KdfParameters(it.uuid, it) }
+        val randomized = engine?.isParametersRandomized ?: false
+        val onParametersChanged = engine?.onParametersChanged
+        try {
+            return action()
+        } finally {
+            if (engine != null && parameters != null) {
+                engine.parameters = parameters
+                engine.isParametersRandomized = randomized
+                engine.onParametersChanged = onParametersChanged
+            }
         }
     }
 
@@ -1355,5 +1528,10 @@ open class Database {
         private val TAG = Database::class.java.name
 
         val DEFAULT_PASSWORD_ENCODING: Charset = StandardCharsets.UTF_8
+
+        // KeeShare containers are only protected by a password
+        private val NO_HARDWARE_KEY: (HardwareKey, ByteArray?) -> ByteArray = { _, _ ->
+            throw HardwareKeyDatabaseException()
+        }
     }
 }
