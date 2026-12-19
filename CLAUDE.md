@@ -1,0 +1,97 @@
+# CLAUDE.md
+
+Fork of KeePassDX that adds KeeShare synchronization compatible with KeePassXC.
+Work happens on the `claude/keeshare-sync` branch, based on upstream `0d061d3`
+(release 4.6.2).
+
+## Rules
+
+- Follow `CONTRIBUTING.md` in every change. In particular:
+  - No INTERNET permission and no network code: all file access goes through the
+    Storage Access Framework (the remote container is reached through a document
+    provider such as DAVx5).
+  - No new dependencies without asking the user first.
+  - Reuse existing code, never duplicate it; follow the existing architecture,
+    style and naming.
+  - Security first; every change must stay auditable and deterministic.
+  - Small, logical commits with descriptive messages; library version bumps go
+    in a separate commit.
+  - Add unit tests for database-layer changes and document behaviour in comments.
+  - A pull request must name its author and the code-generation tools used, and
+    must not include unrelated changes (CI/CD files, this file,
+    `KEESHARE_ANDROID_STUDIO.md`, the debug `applicationIdSuffix`).
+- Never commit `local.properties`.
+- GitHub refuses pushes that add files under `.github/workflows/` from this
+  environment (missing `workflow` scope): leave workflows to the user.
+
+## Build and test
+
+```
+./gradlew --no-daemon :database:testDebugUnitTest   # unit tests (Robolectric)
+./gradlew --no-daemon :app:assembleLibreDebug       # APK
+```
+
+- JDK 17+ (21 works), AGP 8.13, Gradle 8.14, compileSdk 36.
+- `crypto` builds native code: NDK 25.2.9519653 and CMake 3.22.1.
+- Set `ANDROID_HOME` or `sdk.dir` in `local.properties`.
+- Output: `app/build/outputs/apk/libre/debug/app-libre-debug.apk`.
+- The debug build type uses `applicationIdSuffix = ".keeshare"` and the label
+  "KeePassDX KeeShare" (`app/src/debug/res`), so it installs next to the
+  official app.
+
+## KeeShare format (KeePassXC)
+
+- The group custom data key `KeeShare/Reference` holds Base64 of
+  `<KeeShare><Type><Import/><Export/></Type><Group>b64 uuid</Group>
+  <Path>b64</Path><Password>b64</Password><KeepGroups>True|False</KeepGroups></KeeShare>`.
+  Import + Export means synchronize.
+- The container is a plain password-only `.kdbx`. Its root is a copy of the
+  shared group (same UUID, reference removed), with entries and history,
+  subgroups only when KeepGroups is set, used custom icons and all deleted
+  objects.
+- The Path field is kept as read; on Android the container URI is stored
+  per device in `KeeShareSettings` (key `sha256(database uri)|group uuid`).
+
+## Design
+
+Database layer (`database/`):
+- `keeshare/KeeShareReference` parses and serializes the reference.
+- `keeshare/KeeShareContainer` builds the container database and the content
+  fingerprint (SHA-256 of UUIDs, paths, modification seconds and deleted
+  objects) used to skip writing an unchanged container.
+- `merge/DatabaseKDBXMerger` has a scoped mode (`targetGroup`): the container
+  root maps onto the target group, database settings and header custom data are
+  skipped, the target group keeps its properties, a node is moved only if its
+  `locationChanged` is newer, deleted objects are added to the local database.
+  Times are compared at second precision (KDBX stores seconds).
+- `merge/EntryKDBXCopier` deep-copies entries and history across databases,
+  remapping attachments.
+- `element/Database`: `getKeeShareGroups`, `importKeeShareContainer`,
+  `exportKeeShareContainer`, `isKeeShareAllowed`. `preservingKdfParameters`
+  exists because the KDF engines in `KdfFactory` are shared singletons whose
+  parameters are mutated when a KDBX 3.1 header is read.
+- `crypto/.../AESTransformer` falls back to the JVM implementation on
+  `UnsatisfiedLinkError` (needed by Robolectric tests).
+
+App layer (`app/`):
+- `database/action/KeeShareSyncRunnable`: reads the container outside the
+  database lock (with timeouts), merges and exports under the lock, checks the
+  document metadata did not change before writing (max 3 attempts), saves the
+  main database if modified and auto-save is allowed. Per-share status:
+  SUCCESS, OFFLINE (unreachable container, skipped), ERROR.
+- `services/DatabaseTaskNotificationService`: action
+  `ACTION_DATABASE_KEESHARE_SYNC_TASK`, run silently; a fair `ReentrantLock`
+  serializes it with the other database actions. A sync is requested after
+  load, merge, reload and every save; a request during a running sync is queued.
+- `GroupActivity`: drawer items "KeeShare" configure/sync, sync on resume
+  throttled to 60 s. `activities/dialogs/KeeShareDialogFragment` configures a
+  group (type, password, keep groups, container chosen or created with SAF).
+- `utils/UriUtil` keeps the persisted permissions of container URIs.
+
+## Status and known limits
+
+- Unit tests pass (9 in `database/src/test/.../keeshare/KeeShareTest.kt`).
+- Not yet tested on a device or against KeePassXC.
+- Moving an entry to the recycle bin is not propagated as a deletion (same as
+  KeePassXC). Field references `{REF:...}` are copied as text, not resolved.
+- Containers are written with AES-KDF, 500000 rounds.
