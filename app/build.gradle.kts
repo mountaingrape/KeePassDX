@@ -37,6 +37,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // KeeShare test build, installable next to the official application
+            applicationIdSuffix = ".keeshare"
+            versionNameSuffix = "-keeshare"
+        }
         release {
             isMinifyEnabled = false
         }
