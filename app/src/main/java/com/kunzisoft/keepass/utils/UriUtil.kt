@@ -24,6 +24,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.kunzisoft.keepass.keeshare.KeeShareSettings
 import android.util.Log
 import android.widget.Toast
 import androidx.documentfile.provider.DocumentFile
@@ -147,6 +148,8 @@ object UriUtil {
                         listToNotRemove.add(keyFileUri)
                     }
                 }
+                // Keep the KeeShare containers
+                listToNotRemove.addAll(KeeShareSettings.getAllContainerUris(appContext))
                 // Remove URI permission for not database files
                 val resolver = appContext.contentResolver
                 resolver.persistedUriPermissions.forEach { uriPermission ->

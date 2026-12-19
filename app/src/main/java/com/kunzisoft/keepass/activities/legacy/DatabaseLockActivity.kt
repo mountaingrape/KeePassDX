@@ -202,6 +202,9 @@ abstract class DatabaseLockActivity : DatabaseModeActivity() {
                     }
                 }
             }
+            DatabaseTaskNotificationService.ACTION_DATABASE_KEESHARE_SYNC_TASK -> {
+                onKeeShareSynchronized(result)
+            }
             else -> {
                 if (result.isSuccess
                     && result.data?.getBoolean(DatabaseTaskNotificationService.SAVE_DATABASE_KEY, false) == true) {
@@ -210,6 +213,11 @@ abstract class DatabaseLockActivity : DatabaseModeActivity() {
             }
         }
     }
+
+    /**
+     * Called after a KeeShare synchronization, data are in [result]
+     */
+    open fun onKeeShareSynchronized(result: ActionRunnable.Result) {}
 
     fun assignMainCredential(mainCredential: MainCredential) {
         mDatabaseViewModel.assignMainCredential(mainCredential)

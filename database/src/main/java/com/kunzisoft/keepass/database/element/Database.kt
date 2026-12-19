@@ -705,6 +705,10 @@ open class Database {
         }
     }
 
+    fun isKeeShareAllowed(): Boolean {
+        return mDatabaseKDBX != null
+    }
+
     /**
      * Groups of the database with an active KeeShare reference (KDBX only)
      */

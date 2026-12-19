@@ -32,6 +32,7 @@ import android.util.Log
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.widget.Toast
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.ProgressBar
@@ -56,6 +57,8 @@ import com.kunzisoft.keepass.BuildConfig
 import com.kunzisoft.keepass.R
 import com.kunzisoft.keepass.activities.dialogs.GroupDialogFragment
 import com.kunzisoft.keepass.activities.dialogs.GroupEditDialogFragment
+import com.kunzisoft.keepass.activities.dialogs.KeeShareDialogFragment
+import com.kunzisoft.keepass.database.action.KeeShareSyncRunnable
 import com.kunzisoft.keepass.activities.dialogs.MainCredentialDialogFragment
 import com.kunzisoft.keepass.activities.dialogs.SortDialogFragment
 import com.kunzisoft.keepass.activities.fragments.GroupFragment
@@ -136,6 +139,8 @@ class GroupActivity : DatabaseLockActivity() {
 
     // Views
     private var header: ViewGroup? = null
+    private var mKeeShareManualSync = false
+    private var mKeeSharePaused = false
     private var footer: ViewGroup? = null
     private var drawerLayout: DrawerLayout? = null
     private var constraintLayout: ConstraintLayout? = null
@@ -380,6 +385,16 @@ class GroupActivity : DatabaseLockActivity() {
                         } else {
                             // Create document directly without verification
                             createDatabaseBackupFile()
+                        }
+                    }
+                    R.id.menu_keeshare_sync -> {
+                        mKeeShareManualSync = true
+                        mDatabaseViewModel.synchronizeKeeShare()
+                    }
+                    R.id.menu_keeshare_configure -> {
+                        mGroupViewModel.mainGroup?.nodeId?.let { groupId ->
+                            KeeShareDialogFragment.getInstance(groupId)
+                                .show(supportFragmentManager, KeeShareDialogFragment.TAG)
                         }
                     }
                     R.id.menu_lock_all -> {
@@ -1052,6 +1067,43 @@ class GroupActivity : DatabaseLockActivity() {
         toolbarAction?.updateButtonPaddingStart()
 
         loadGroup()
+
+        // Retrieve the changes of the KeeShare containers made on other devices
+        // (not at the first display, the opening of the database already synchronizes)
+        val now = System.currentTimeMillis()
+        if (mKeeSharePaused && mDatabase?.loaded == true
+            && now - lastKeeShareResumeSync > KEESHARE_RESUME_SYNC_INTERVAL) {
+            lastKeeShareResumeSync = now
+            if (mDatabase?.getKeeShareGroups()?.isNotEmpty() == true) {
+                mDatabaseViewModel.synchronizeKeeShare()
+            }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        mKeeSharePaused = true
+    }
+
+    override fun onKeeShareSynchronized(result: ActionRunnable.Result) {
+        super.onKeeShareSynchronized(result)
+        val data = result.data
+        if (data?.getBoolean(KeeShareSyncRunnable.KEESHARE_DATABASE_MODIFIED_KEY) == true) {
+            loadGroup()
+        }
+        if (mKeeShareManualSync) {
+            mKeeShareManualSync = false
+            if (result.isSuccess) {
+                val failed = data?.getInt(KeeShareSyncRunnable.KEESHARE_FAILED_KEY) ?: 0
+                val synchronized = data?.getInt(KeeShareSyncRunnable.KEESHARE_SYNCHRONIZED_KEY) ?: 0
+                val message = when {
+                    failed > 0 -> getString(R.string.keeshare_sync_failed, failed)
+                    synchronized > 0 -> getString(R.string.keeshare_sync_success)
+                    else -> getString(R.string.keeshare_sync_none)
+                }
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun prepareDatabaseNavMenu() {
@@ -1062,6 +1114,9 @@ class GroupActivity : DatabaseLockActivity() {
             menu.findItem(R.id.menu_app_settings)?.isVisible = modeCondition
             menu.findItem(R.id.menu_merge_from)?.isVisible = mGroupViewModel.mergeFromDatabaseActionAllowed() && modeCondition
             menu.findItem(R.id.menu_save_copy_to)?.isVisible = mGroupViewModel.copyToDatabaseActionAllowed() && modeCondition
+            val keeShareAllowed = mDatabase?.isKeeShareAllowed() == true && modeCondition
+            menu.findItem(R.id.menu_keeshare_configure)?.isVisible = keeShareAllowed
+            menu.findItem(R.id.menu_keeshare_sync)?.isVisible = keeShareAllowed
             menu.findItem(R.id.menu_about)?.isVisible = modeCondition
             menu.findItem(R.id.menu_contribute)?.apply {
                 title = getString(if (BuildConfig.CLOSED_STORE) R.string.get_keepro else R.string.contribute)
@@ -1269,6 +1324,10 @@ class GroupActivity : DatabaseLockActivity() {
     companion object {
 
         private val TAG = GroupActivity::class.java.name
+
+        // Automatic KeeShare synchronization when the screen is shown again
+        private const val KEESHARE_RESUME_SYNC_INTERVAL = 60_000L
+        private var lastKeeShareResumeSync = 0L
 
         private const val GROUP_FRAGMENT_TAG = "GROUP_FRAGMENT_TAG"
         private const val SEARCH_FRAGMENT_TAGE = "SEARCH_FRAGMENT_TAGE"

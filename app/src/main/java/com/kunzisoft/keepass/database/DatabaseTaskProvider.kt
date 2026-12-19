@@ -679,6 +679,22 @@ class DatabaseTaskProvider(
         }, ACTION_DATABASE_SAVE)
     }
 
+    /**
+     * Synchronize the KeeShare containers,
+     * optionally after assigning a new [reference] (serialized, empty to remove it) to [groupId]
+     */
+    fun startDatabaseKeeShareSync(
+        groupId: GroupId? = null,
+        reference: String? = null
+    ) {
+        start(Bundle().apply {
+            if (groupId != null) {
+                putParcelable(DatabaseTaskNotificationService.GROUP_ID_KEY, groupId)
+                putString(DatabaseTaskNotificationService.KEESHARE_REFERENCE_KEY, reference ?: "")
+            }
+        }, DatabaseTaskNotificationService.ACTION_DATABASE_KEESHARE_SYNC_TASK)
+    }
+
     fun startChallengeResponded(response: ByteArray?) {
         start(Bundle().apply {
             putByteArray(DatabaseTaskNotificationService.DATA_BYTES_KEY, response)

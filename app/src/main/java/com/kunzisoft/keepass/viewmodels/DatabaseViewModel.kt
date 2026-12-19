@@ -224,6 +224,10 @@ class DatabaseViewModel(application: Application): AndroidViewModel(application)
         }
     }
 
+    fun synchronizeKeeShare(groupId: GroupId? = null, reference: String? = null) {
+        mDatabaseTaskProvider.startDatabaseKeeShareSync(groupId, reference)
+    }
+
     fun checkChanges() {
         mDatabaseTaskProvider.checkChanges()
     }

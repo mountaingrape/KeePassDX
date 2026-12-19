@@ -40,8 +40,11 @@ import com.kunzisoft.keepass.database.MainCredential
 import com.kunzisoft.keepass.database.ProgressMessage
 import com.kunzisoft.keepass.database.action.BenchmarkKdfRunnable
 import com.kunzisoft.keepass.database.action.CreateDatabaseRunnable
+import com.kunzisoft.keepass.database.action.KeeShareSyncRunnable
 import com.kunzisoft.keepass.database.action.LoadDatabaseRunnable
 import com.kunzisoft.keepass.database.action.MergeDatabaseRunnable
+import com.kunzisoft.keepass.database.DatabaseTaskProvider.Companion.startDatabaseService
+import com.kunzisoft.keepass.keeshare.KeeShareSettings
 import com.kunzisoft.keepass.database.action.ReloadDatabaseRunnable
 import com.kunzisoft.keepass.database.action.RemoveUnlinkedDataDatabaseRunnable
 import com.kunzisoft.keepass.database.action.SaveDatabaseRunnable
@@ -93,6 +96,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.io.Serializable
@@ -113,6 +118,12 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
     private var mResponseChallengeChannel: Channel<ByteArray?>? = null
 
     private var mActionRunning = 0
+    // Background actions without progress dialog (KeeShare synchronization)
+    private var mSilentActionRunning = 0
+    private var mKeeShareSyncRunning = false
+    private var mKeeShareSyncPending = false
+    // Main actions modifying the database are made one at a time
+    private val mDatabaseActionLock = ReentrantLock(true)
     private var mSavingActionsRunning = 0
     private var mTaskRemovedRequested = false
     private var mSaveState = false
@@ -254,7 +265,7 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
     fun checkAction() {
         mDatabase?.let { database ->
             // Check if action / sub-action is running
-            if (mActionRunning > 0) {
+            if (mActionRunning > mSilentActionRunning) {
                 mActionTaskListeners.forEach { actionTaskListener ->
                     actionTaskListener.onActionStarted(
                         database, mProgressMessage
@@ -384,12 +395,15 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
             ACTION_DATABASE_UPDATE_KEY_DERIVATION_TASK -> buildDatabaseUpdateKeyDerivationActionTask(intent, database)
             ACTION_DATABASE_BENCHMARK_KDF -> buildDatabaseBenchmarkKdfActionTask(intent, database)
             ACTION_DATABASE_SAVE -> buildDatabaseSaveActionTask(intent, database)
+            ACTION_DATABASE_KEESHARE_SYNC_TASK -> buildDatabaseKeeShareSyncActionTask(intent, database)
             ACTION_CHALLENGE_RESPONDED -> buildChallengeRespondedActionTask(intent)
             else -> null
         }
 
         // Sub action is an action in another action, don't perform pre and post action
         val isMainAction = intentAction != ACTION_CHALLENGE_RESPONDED
+        // Background action, no progress dialog
+        val isSilentAction = intentAction == ACTION_DATABASE_KEESHARE_SYNC_TASK
 
         // Build and launch the action
         if (actionRunnable != null) {
@@ -398,6 +412,8 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                     this@DatabaseTaskNotificationService,
                     {
                         mActionRunning++
+                        if (isSilentAction)
+                            mSilentActionRunning++
                         if (isMainAction) {
                             TimeoutHelper.temporarilyDisableTimeout()
 
@@ -407,16 +423,22 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                                 putExtra(DATABASE_TASK_WARNING_KEY, mProgressMessage.warningId)
                             })
 
-                            mActionTaskListeners.forEach { actionTaskListener ->
-                                actionTaskListener.onActionStarted(
-                                    database,
-                                    mProgressMessage
-                                )
+                            if (!isSilentAction) {
+                                mActionTaskListeners.forEach { actionTaskListener ->
+                                    actionTaskListener.onActionStarted(
+                                        database,
+                                        mProgressMessage
+                                    )
+                                }
                             }
                         }
                     },
                     {
-                        actionRunnable
+                        // The KeeShare synchronization locks itself around the database operations
+                        if (isMainAction && !isSilentAction)
+                            LockedActionRunnable(actionRunnable, mDatabaseActionLock)
+                        else
+                            actionRunnable
                     },
                     { result ->
                         if (isMainAction) {
@@ -439,7 +461,8 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                                 }
                             } finally {
                                 // Save the database info after performing action
-                                if (save)
+                                if (save
+                                    || result.data?.getBoolean(KeeShareSyncRunnable.KEESHARE_DATABASE_SAVED_KEY) == true)
                                     saveDatabaseInfo()
                                 else {
                                     when (intentAction) {
@@ -482,7 +505,23 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                                 mTaskRemovedRequested = false
                             }
                             sendInternalBroadcast(DATABASE_STOP_TASK_ACTION)
+                            // Synchronize the KeeShare containers after an opening or a save
+                            if (intentAction == ACTION_DATABASE_KEESHARE_SYNC_TASK) {
+                                mKeeShareSyncRunning = false
+                                if (mKeeShareSyncPending) {
+                                    mKeeShareSyncPending = false
+                                    requestKeeShareSync(database)
+                                }
+                            } else if (result.isSuccess
+                                && (intentAction == ACTION_DATABASE_LOAD_TASK
+                                        || intentAction == ACTION_DATABASE_MERGE_TASK
+                                        || intentAction == ACTION_DATABASE_RELOAD_TASK
+                                        || save)) {
+                                requestKeeShareSync(database)
+                            }
                         }
+                        if (isSilentAction)
+                            mSilentActionRunning--
                         mActionRunning--
                         if (mActionRunning == 0) {
                             mActionTaskListeners.forEach { actionTaskListener ->
@@ -500,6 +539,7 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
             ACTION_DATABASE_LOAD_TASK,
             ACTION_DATABASE_MERGE_TASK,
             ACTION_DATABASE_RELOAD_TASK,
+            ACTION_DATABASE_KEESHARE_SYNC_TASK,
             null,
             -> {
                 START_STICKY
@@ -532,6 +572,7 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                 ACTION_DATABASE_RELOAD_TASK, -> R.string.loading_database
                 ACTION_DATABASE_ASSIGN_CREDENTIAL_TASK,
                 ACTION_DATABASE_SAVE, -> R.string.saving_database
+                ACTION_DATABASE_KEESHARE_SYNC_TASK -> R.string.keeshare_synchronizing
                 else -> {
                     if (mSaveState)
                         R.string.saving_database
@@ -542,7 +583,8 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
 
         if (mActionRunning == 0 ||
             (intentAction != ACTION_DATABASE_TOUCH_ENTRY_TASK
-                    && intentAction != ACTION_DATABASE_TOUCH_GROUP_TASK)) {
+                    && intentAction != ACTION_DATABASE_TOUCH_GROUP_TASK
+                    && intentAction != ACTION_DATABASE_KEESHARE_SYNC_TASK)) {
             mProgressMessage.titleId = newTitleId
             mProgressMessage.cancelable = null
         }
@@ -632,6 +674,7 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
         intent?.removeExtra(GROUP_KEY)
         intent?.removeExtra(ENTRY_KEY)
         intent?.removeExtra(GROUP_ID_KEY)
+        intent?.removeExtra(KEESHARE_REFERENCE_KEY)
         intent?.removeExtra(ENTRY_ID_KEY)
         intent?.removeExtra(GROUPS_ID_KEY)
         intent?.removeExtra(ENTRIES_ID_KEY)
@@ -1377,6 +1420,71 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
     /**
      * Save database without parameter
      */
+    /**
+     * Run [action] with [lock], to not modify the database during another action
+     */
+    private class LockedActionRunnable(
+        private val action: ActionRunnable,
+        private val lock: ReentrantLock
+    ) : ActionRunnable() {
+        override fun onActionRun() {
+            lock.withLock {
+                action.run()
+            }
+            result = action.result
+        }
+    }
+
+    /**
+     * Start a KeeShare synchronization if a share is configured on this device,
+     * or schedule it after the one running
+     */
+    private fun requestKeeShareSync(database: ContextualDatabase) {
+        if (!database.loaded)
+            return
+        val configured = database.getKeeShareGroups().any { (group, _) ->
+            KeeShareSettings.getContainerUri(
+                this, database.fileUri, group.nodeId.toString()
+            ) != null
+        }
+        if (!configured)
+            return
+        if (mKeeShareSyncRunning) {
+            mKeeShareSyncPending = true
+        } else {
+            startDatabaseService(null, ACTION_DATABASE_KEESHARE_SYNC_TASK)
+        }
+    }
+
+    private fun buildDatabaseKeeShareSyncActionTask(
+        intent: Intent,
+        database: ContextualDatabase
+    ): ActionRunnable? {
+        if (!database.loaded)
+            return null
+        val configureGroupId: GroupId? = if (intent.hasExtra(GROUP_ID_KEY))
+            intent.getParcelableExtraCompat(GROUP_ID_KEY) else null
+        val configureReference: String? = intent.getStringExtra(KEESHARE_REFERENCE_KEY)
+        // Only one synchronization at a time, a configuration is never ignored
+        if (mKeeShareSyncRunning && configureGroupId == null) {
+            mKeeShareSyncPending = true
+            return null
+        }
+        mKeeShareSyncRunning = true
+        return KeeShareSyncRunnable(
+            context = this,
+            database = database,
+            saveAllowed = !database.isReadOnly
+                    && PreferencesUtil.isAutoSaveDatabaseEnabled(this),
+            configureGroupId = configureGroupId,
+            configureReference = configureReference,
+            databaseLock = mDatabaseActionLock,
+            challengeResponseRetriever = { hardwareKey, seed ->
+                retrieveResponseFromChallenge(hardwareKey, seed)
+            }
+        )
+    }
+
     private fun buildDatabaseSaveActionTask(
         intent: Intent,
         database: ContextualDatabase
@@ -1471,6 +1579,8 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
         const val ACTION_DATABASE_UPDATE_KEY_DERIVATION_TASK ="ACTION_DATABASE_UPDATE_KEY_DERIVATION_TASK"
         const val ACTION_DATABASE_BENCHMARK_KDF = "ACTION_DATABASE_BENCHMARK_KDF"
         const val ACTION_DATABASE_SAVE = "ACTION_DATABASE_SAVE"
+        const val ACTION_DATABASE_KEESHARE_SYNC_TASK = "ACTION_DATABASE_KEESHARE_SYNC_TASK"
+        const val KEESHARE_REFERENCE_KEY = "KEESHARE_REFERENCE_KEY"
         const val ACTION_CHALLENGE_RESPONDED = "ACTION_CHALLENGE_RESPONDED"
 
         const val DATABASE_TASK_TITLE_KEY = "DATABASE_TASK_TITLE_KEY"
