@@ -40,6 +40,7 @@ import com.kunzisoft.keepass.database.element.node.NodeIdInt
 import com.kunzisoft.keepass.database.element.node.NodeIdUUID
 import com.kunzisoft.keepass.database.element.template.Template
 import com.kunzisoft.keepass.database.element.template.TemplateEngine
+import com.kunzisoft.keepass.database.exception.CorruptedDatabaseException
 import com.kunzisoft.keepass.database.exception.DatabaseException
 import com.kunzisoft.keepass.database.exception.DatabaseInputException
 import com.kunzisoft.keepass.database.exception.DatabaseOutputException
@@ -47,6 +48,7 @@ import com.kunzisoft.keepass.database.exception.FileNotFoundDatabaseException
 import com.kunzisoft.keepass.database.exception.HardwareKeyDatabaseException
 import com.kunzisoft.keepass.database.exception.MergeDatabaseKDBException
 import com.kunzisoft.keepass.database.exception.SignatureDatabaseException
+import com.kunzisoft.keepass.database.exception.XMLMalformedDatabaseException
 import com.kunzisoft.keepass.database.file.DatabaseHeaderKDB
 import com.kunzisoft.keepass.database.file.DatabaseHeaderKDBX
 import com.kunzisoft.keepass.database.file.DatabaseHeaderKDBX.Companion.FILE_VERSION_40
@@ -740,6 +742,8 @@ open class Database {
     /**
      * Read the KeeShare container in [containerStream] and, if the reference imports,
      * merge it in [group] (KeeShare synchronization, only the group is modified).
+     * @throws CorruptedDatabaseException if the container is incomplete or damaged,
+     * nothing is merged in this case
      */
     @Throws(DatabaseException::class)
     fun importKeeShareContainer(
@@ -754,22 +758,32 @@ open class Database {
         val containerKDBX = DatabaseKDBX()
         return preservingKdfParameters {
             try {
-                readDatabaseStream(containerStream,
-                    { _ -> throw MergeDatabaseKDBException() },
-                    { databaseInputStream ->
-                        DatabaseInputKDBX(containerKDBX).apply {
-                            setLimits(limits)
-                            setMethodToCheckMemoryForBinary { memoryWanted ->
-                                limits.isMemorySufficientForBinary(memoryWanted)
+                try {
+                    readDatabaseStream(containerStream,
+                        { _ -> throw MergeDatabaseKDBException() },
+                        { databaseInputStream ->
+                            DatabaseInputKDBX(containerKDBX).apply {
+                                setLimits(limits)
+                                setMethodToCheckMemoryForBinary { memoryWanted ->
+                                    limits.isMemorySufficientForBinary(memoryWanted)
+                                }
+                            }.openDatabase(databaseInputStream, null) {
+                                containerKDBX.deriveMasterKey(
+                                    MasterCredential(reference.password.toCharArray()),
+                                    NO_HARDWARE_KEY
+                                )
                             }
-                        }.openDatabase(databaseInputStream, null) {
-                            containerKDBX.deriveMasterKey(
-                                MasterCredential(reference.password.toCharArray()),
-                                NO_HARDWARE_KEY
-                            )
                         }
-                    }
-                )
+                    )
+                } catch (e: Exception) {
+                    // The end of a truncated file is not detected by the reader, it fails later
+                    // with various exceptions (invalid HMAC, negative size, malformed XML...)
+                    if (e is DatabaseException
+                        && e !is SignatureDatabaseException
+                        && e !is XMLMalformedDatabaseException)
+                        throw e
+                    throw CorruptedDatabaseException(e)
+                }
                 val containerRoot = containerKDBX.rootGroup
                     ?: throw DatabaseInputException("KeeShare container without root")
                 val containerFingerprint = KeeShareContainer

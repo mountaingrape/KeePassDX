@@ -40,6 +40,14 @@ import java.util.UUID
  */
 object KeeShareContainer {
 
+    /**
+     * True if [content] is only the beginning of [expected], left by an interrupted write
+     */
+    fun isIncompleteCopy(content: ByteArray, expected: ByteArray): Boolean {
+        return content.size < expected.size
+                && content.indices.all { content[it] == expected[it] }
+    }
+
     fun build(
         sourceDatabase: DatabaseKDBX,
         sharedGroup: GroupKDBX,

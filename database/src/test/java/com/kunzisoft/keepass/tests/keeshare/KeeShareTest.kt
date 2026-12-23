@@ -26,7 +26,9 @@ import com.kunzisoft.keepass.database.element.DateInstant
 import com.kunzisoft.keepass.database.element.Entry
 import com.kunzisoft.keepass.database.element.Group
 import com.kunzisoft.keepass.database.element.MasterCredential
+import com.kunzisoft.keepass.database.exception.CorruptedDatabaseException
 import com.kunzisoft.keepass.database.exception.InvalidCredentialsDatabaseException
+import com.kunzisoft.keepass.database.keeshare.KeeShareContainer
 import com.kunzisoft.keepass.database.keeshare.KeeShareReference
 import org.joda.time.Instant
 import org.junit.Assert.assertEquals
@@ -323,6 +325,45 @@ class KeeShareTest {
             fail("Container opened with a wrong password")
         } catch (_: InvalidCredentialsDatabaseException) {
         }
+    }
+
+    @Test
+    fun incompleteOrDamagedContainerIsNotMerged() {
+        val phone = newDevice("Phone", synchronizeReference())
+        val computer = newDevice("Computer", synchronizeReference())
+        repeat(20) { phone.database.newEntry(phone.sharedGroup, "Entry $it") }
+        val container = sync(phone, null)!!
+
+        val damaged = container.copyOf().apply { this[size / 2] = (this[size / 2] + 1).toByte() }
+        val invalidContainers = listOf(
+            container.copyOf(4),
+            container.copyOf(container.size / 2),
+            container.copyOf(container.size * 3 / 4),
+            container.copyOf(container.size - 40),
+            damaged
+        )
+        invalidContainers.forEach { invalidContainer ->
+            try {
+                sync(computer, invalidContainer)
+                fail("Invalid container of ${invalidContainer.size} bytes accepted")
+            } catch (_: CorruptedDatabaseException) {
+            }
+            assertTrue(computer.database.entryTitles(computer.sharedGroup).isEmpty())
+        }
+
+        // Still readable once complete
+        sync(computer, container)
+        assertEquals(20, computer.database.entryTitles(computer.sharedGroup).size)
+    }
+
+    @Test
+    fun incompleteCopyIsTheBeginningOfTheContent() {
+        val expected = byteArrayOf(1, 2, 3)
+        assertTrue(KeeShareContainer.isIncompleteCopy(byteArrayOf(), expected))
+        assertTrue(KeeShareContainer.isIncompleteCopy(byteArrayOf(1, 2), expected))
+        assertFalse(KeeShareContainer.isIncompleteCopy(byteArrayOf(1, 2, 3), expected))
+        assertFalse(KeeShareContainer.isIncompleteCopy(byteArrayOf(1, 4), expected))
+        assertFalse(KeeShareContainer.isIncompleteCopy(byteArrayOf(1, 2, 3, 4), expected))
     }
 
     @Test

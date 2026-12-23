@@ -73,7 +73,10 @@ abstract class DatabaseException : LocalizedException {
 
 class FileNotFoundDatabaseException : DatabaseInputException()
 
-class CorruptedDatabaseException : DatabaseInputException()
+class CorruptedDatabaseException : DatabaseInputException {
+    constructor() : super()
+    constructor(exception: Throwable) : super(exception)
+}
 
 class InvalidAlgorithmDatabaseException : DatabaseInputException {
     constructor() : super()
