@@ -20,6 +20,7 @@
 package com.kunzisoft.keepass.activities.dialogs
 
 import android.app.Dialog
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
@@ -27,6 +28,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.activityViewModels
 import androidx.lifecycle.Lifecycle
@@ -34,17 +36,26 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.textfield.TextInputLayout
 import com.kunzisoft.keepass.R
+import com.kunzisoft.keepass.activities.KeyGeneratorActivity
 import com.kunzisoft.keepass.activities.dialogs.GroupEditDialogFragment.EditGroupDialogAction.CREATION
 import com.kunzisoft.keepass.activities.dialogs.GroupEditDialogFragment.EditGroupDialogAction.NONE
 import com.kunzisoft.keepass.activities.dialogs.GroupEditDialogFragment.EditGroupDialogAction.UPDATE
+import com.kunzisoft.keepass.activities.helpers.ExternalFileHelper
+import com.kunzisoft.keepass.activities.helpers.ExternalFileHelper.createFile
+import com.kunzisoft.keepass.activities.helpers.ExternalFileHelper.openFile
+import com.kunzisoft.keepass.activities.helpers.ExternalFileHelper.registerCreateFile
+import com.kunzisoft.keepass.activities.helpers.ExternalFileHelper.registerOpenFile
 import com.kunzisoft.keepass.adapters.TagsProposalAdapter
 import com.kunzisoft.keepass.database.ContextualDatabase
 import com.kunzisoft.keepass.database.element.DateInstant
 import com.kunzisoft.keepass.database.element.icon.IconImage
+import com.kunzisoft.keepass.keeshare.KeeShareSettings
 import com.kunzisoft.keepass.model.GroupInfo
+import com.kunzisoft.keepass.utils.UriUtil.takeUriPermission
 import com.kunzisoft.keepass.utils.getParcelableCompat
 import com.kunzisoft.keepass.view.DateTimeEditFieldView
 import com.kunzisoft.keepass.view.InheritedCompletionView
+import com.kunzisoft.keepass.view.KeeShareEditView
 import com.kunzisoft.keepass.view.TagsCompletionView
 import com.kunzisoft.keepass.viewmodels.GroupEditViewModel
 import com.kunzisoft.keepass.viewmodels.NodeEditViewModel
@@ -73,7 +84,10 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
     private lateinit var autoTypeSequenceView: TextView
     private lateinit var tagsContainerView: TextInputLayout
     private lateinit var tagsCompletionView: TagsCompletionView
-    private lateinit var keeShareButtonView: View
+    private lateinit var keeShareView: KeeShareEditView
+    private var mOpenContainerLauncher: ExternalFileHelper.OpenFileResultLauncher? = null
+    private var mCreateContainerLauncher: ActivityResultLauncher<String>? = null
+    private var mKeyGeneratorLauncher: ActivityResultLauncher<Intent>? = null
     private var tagsAdapter: FilteredArrayAdapter<String>? = null
 
     enum class EditGroupDialogAction {
@@ -88,6 +102,22 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        mOpenContainerLauncher = registerOpenFile { uri ->
+            uri?.let { keeShareView.containerUri = it }
+        }
+        mCreateContainerLauncher = registerCreateFile { uri ->
+            uri?.let {
+                activity?.contentResolver?.takeUriPermission(it)
+                keeShareView.containerUri = it
+            }
+        }
+        mKeyGeneratorLauncher = KeyGeneratorActivity.registerForGeneratedKeyResult(this) { keyGenerated ->
+            keyGenerated?.let {
+                keeShareView.setPassword(String(it))
+                it.fill('\u0000')
+            }
+        }
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -153,9 +183,17 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
         tagsContainerView.visibility = if (database.allowTags()) View.VISIBLE else View.GONE
 
         // Only an existing group can be shared
-        keeShareButtonView.visibility =
-            if (mEditGroupDialogAction == UPDATE && database.isKeeShareAllowed())
-                View.VISIBLE else View.GONE
+        val group = if (mEditGroupDialogAction == UPDATE && database.isKeeShareAllowed())
+            mGroupInfo.nodeId?.let { database.getGroupById(it) } else null
+        keeShareView.visibility = if (group != null) View.VISIBLE else View.GONE
+        group?.let {
+            val groupUuid = it.nodeId.toString()
+            keeShareView.initialize(
+                database.getKeeShareReference(it),
+                KeeShareSettings.getContainerUri(requireContext(), database.fileUri, groupUuid),
+                KeeShareSettings.getStatus(requireContext(), database.fileUri, groupUuid)
+            )
+        }
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -174,7 +212,7 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
             autoTypeSequenceView = root.findViewById(R.id.group_edit_auto_type_sequence)
             tagsContainerView = root.findViewById(R.id.group_tags_label)
             tagsCompletionView = root.findViewById(R.id.group_tags_completion_view)
-            keeShareButtonView = root.findViewById(R.id.group_edit_keeshare)
+            keeShareView = root.findViewById(R.id.group_edit_keeshare)
 
             // Retrieve the textColor to tint the icon
             val ta = activity.theme.obtainStyledAttributes(intArrayOf(android.R.attr.textColor))
@@ -205,9 +243,14 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
             expirationView.setOnDateClickListener = { dateInstant ->
                 mGroupEditViewModel.requestDateTimeSelection(dateInstant)
             }
-            keeShareButtonView.setOnClickListener {
-                KeeShareDialogFragment.getInstance(mGroupInfo.nodeId)
-                    .show(parentFragmentManager, KeeShareDialogFragment.TAG)
+            keeShareView.onGeneratePasswordClickListener = {
+                mKeyGeneratorLauncher?.let { KeyGeneratorActivity.launch(requireActivity(), it) }
+            }
+            keeShareView.onChooseContainerClickListener = {
+                mOpenContainerLauncher?.let { openFile(it) }
+            }
+            keeShareView.onCreateContainerClickListener = {
+                mCreateContainerLauncher?.let { createFile(it, "${nameTextView.text}.kdbx") }
             }
 
             val builder = AlertDialog.Builder(activity)
@@ -231,18 +274,32 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
             val positiveButton = alertDialog.getButton(Dialog.BUTTON_POSITIVE) as Button
             positiveButton.setOnClickListener {
                 retrieveGroupInfoFromViews()
-                if (isValid()) {
+                if (isValid() && keeShareView.isValid()) {
                     when (mEditGroupDialogAction) {
                         CREATION ->
                             mGroupEditViewModel.approveGroupCreation(mGroupInfo)
-                        UPDATE ->
+                        UPDATE -> {
                             mGroupEditViewModel.approveGroupUpdate(mGroupInfo)
+                            saveKeeShare()
+                        }
                         NONE -> {}
                     }
                     alertDialog.dismiss()
                 }
             }
         }
+    }
+
+    private fun saveKeeShare() {
+        val groupId = mGroupInfo.nodeId ?: return
+        val reference = keeShareView.getModifiedReference() ?: return
+        KeeShareSettings.setContainerUri(
+            requireContext(),
+            mDatabaseViewModel.database?.fileUri,
+            groupId.toString(),
+            keeShareView.containerUri
+        )
+        mDatabaseViewModel.synchronizeKeeShare(groupId, reference.serialize())
     }
 
     private fun populateInfoToViews(groupInfo: GroupInfo) {

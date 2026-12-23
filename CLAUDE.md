@@ -99,9 +99,10 @@ App layer (`app/`):
   wait for it (`mSilentActionRunning`). A sync is requested after
   load, merge, reload and every save; a request during a running sync is queued.
 - `GroupActivity`: drawer item "Synchronize KeeShare", sync on resume throttled
-  to 60 s. The edit dialog of an existing group (`GroupEditDialogFragment`) has a
-  button that opens `KeeShareDialogFragment` (type, password, keep groups,
-  container chosen or created with SAF), applied by its own OK.
+  to 60 s and not started while a group is edited. The edit dialog of an existing
+  group (`GroupEditDialogFragment`) has a collapsed panel, `KeeShareEditView` (type,
+  password, keep groups, container chosen or created with SAF). A single OK saves the
+  group and the share, only validated and saved if modified; Cancel discards both.
 - `UpdateGroupRunnable` keeps the current custom data of the group: the group
   info of the edit dialog can hold an older KeeShare reference.
 - `utils/UriUtil` keeps the persisted permissions of container URIs.

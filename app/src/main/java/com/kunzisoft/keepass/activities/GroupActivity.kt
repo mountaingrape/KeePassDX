@@ -1065,9 +1065,11 @@ class GroupActivity : DatabaseLockActivity() {
         loadGroup()
 
         // Retrieve the changes of the KeeShare containers made on other devices
-        // (not at the first display, the opening of the database already synchronizes)
+        // (not at the first display, the opening of the database already synchronizes,
+        // nor when coming back from the choice of a container, not yet validated)
         val now = System.currentTimeMillis()
         if (mKeeSharePaused && mDatabase?.loaded == true
+            && supportFragmentManager.findFragmentByTag(GroupEditDialogFragment.TAG_CREATE_GROUP) == null
             && now - lastKeeShareResumeSync > KEESHARE_RESUME_SYNC_INTERVAL) {
             lastKeeShareResumeSync = now
             if (mDatabase?.getKeeShareGroups()?.isNotEmpty() == true) {
