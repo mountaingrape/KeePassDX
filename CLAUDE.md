@@ -88,6 +88,9 @@ App layer (`app/`):
   again after 2, 5 and 10 s. If it stays damaged it is an ERROR and is never
   overwritten. DAVx5 answers `EIO` if the file, or only its date, changes between
   its HEAD and GET requests (HTTP 412). The debug build logs every attempt.
+  Containers of an old DAVx5 (authority `at.bitfire.davdroid.webdav`) are refused:
+  before 4.4.5 it returns the old content of a file modified by another device
+  (checked with 4.3.8), whose changes were then overwritten.
   The database can be used and locked during the synchronization, except during
   the operations on the database itself (`DatabaseSession`).
 - `services/DatabaseTaskNotificationService`: action
