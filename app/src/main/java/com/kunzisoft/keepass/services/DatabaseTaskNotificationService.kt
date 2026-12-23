@@ -124,6 +124,12 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
     private var mKeeShareSyncPending = false
     // Main actions modifying the database are made one at a time
     private val mDatabaseActionLock = ReentrantLock(true)
+    // Number of running operations during which the database can't be locked
+    private val mLockPreventionMonitor = Any()
+    private var mLockPreventions = 0
+    // Changed each time the database is locked
+    @Volatile
+    private var mDatabaseSession = 0
     private var mSavingActionsRunning = 0
     private var mTaskRemovedRequested = false
     private var mSaveState = false
@@ -415,7 +421,9 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                         if (isSilentAction)
                             mSilentActionRunning++
                         if (isMainAction) {
-                            TimeoutHelper.temporarilyDisableTimeout()
+                            // The KeeShare synchronization only prevents the lock when needed
+                            if (!isSilentAction)
+                                preventLock()
 
                             sendInternalBroadcast(Intent(DATABASE_START_TASK_ACTION).apply {
                                 putExtra(DATABASE_TASK_TITLE_KEY, mProgressMessage.titleId)
@@ -441,10 +449,11 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                             actionRunnable
                     },
                     { result ->
-                        if (isMainAction) {
-                            val save = !database.isReadOnly
-                                    && (intentAction == ACTION_DATABASE_SAVE
-                                    || intent?.getBooleanExtra(SAVE_DATABASE_KEY, false) == true)
+                        val save = !database.isReadOnly
+                                && (intentAction == ACTION_DATABASE_SAVE
+                                || intent?.getBooleanExtra(SAVE_DATABASE_KEY, false) == true)
+                        // Nothing to notify if the database was locked during the synchronization
+                        if (isMainAction && !(isSilentAction && !database.loaded)) {
                             try {
                                 // To indicate a save action
                                 if (result.data == null)
@@ -477,7 +486,8 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                                 }
                                 removeIntentData(intent)
                                 updateSavingActionRunning(isSavingAction, increment = false)
-                                TimeoutHelper.releaseTemporarilyDisableTimeout()
+                                if (!isSilentAction)
+                                    allowLock()
                                 // Stop service after save if user remove task
                                 if (save && mTaskRemovedRequested) {
                                     stopService()
@@ -504,6 +514,8 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                                 }
                                 mTaskRemovedRequested = false
                             }
+                        }
+                        if (isMainAction) {
                             sendInternalBroadcast(DATABASE_STOP_TASK_ACTION)
                             // Synchronize the KeeShare containers after an opening or a save
                             if (intentAction == ACTION_DATABASE_KEESHARE_SYNC_TASK) {
@@ -742,7 +754,12 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
     }
 
     override fun stopService() {
-        if (!TimeoutHelper.temporarilyDisableLock) {
+        val lockAllowed = synchronized(mLockPreventionMonitor) {
+            (!TimeoutHelper.temporarilyDisableLock).also {
+                if (it) mDatabaseSession++
+            }
+        }
+        if (lockAllowed) {
             closeDatabase(mDatabase)
             // Remove the database during the lock
             // And notify each subscriber
@@ -1436,6 +1453,44 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
         }
     }
 
+    private fun preventLock() {
+        synchronized(mLockPreventionMonitor) {
+            mLockPreventions++
+            TimeoutHelper.temporarilyDisableTimeout()
+        }
+    }
+
+    private fun allowLock() {
+        synchronized(mLockPreventionMonitor) {
+            mLockPreventions--
+            if (mLockPreventions == 0)
+                TimeoutHelper.releaseTemporarilyDisableTimeout()
+        }
+    }
+
+    /**
+     * The database can be locked during the synchronization, except in [withDatabase]
+     */
+    private inner class KeeShareDatabaseSession : KeeShareSyncRunnable.DatabaseSession {
+        private val session = mDatabaseSession
+
+        override val isClosed: Boolean
+            get() = session != mDatabaseSession
+
+        override fun <T> withDatabase(action: () -> T): T {
+            return mDatabaseActionLock.withLock {
+                preventLock()
+                try {
+                    if (isClosed)
+                        throw KeeShareSyncRunnable.DatabaseClosedException()
+                    action()
+                } finally {
+                    allowLock()
+                }
+            }
+        }
+    }
+
     /**
      * Start a KeeShare synchronization if a share is configured on this device,
      * or schedule it after the one running
@@ -1479,7 +1534,7 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                     && PreferencesUtil.isAutoSaveDatabaseEnabled(this),
             configureGroupId = configureGroupId,
             configureReference = configureReference,
-            databaseLock = mDatabaseActionLock,
+            databaseSession = KeeShareDatabaseSession(),
             challengeResponseRetriever = { hardwareKey, seed ->
                 retrieveResponseFromChallenge(hardwareKey, seed)
             }

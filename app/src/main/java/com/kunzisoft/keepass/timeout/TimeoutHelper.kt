@@ -39,6 +39,7 @@ object TimeoutHelper {
     private const val TAG = "TimeoutHelper"
 
     private var lastAppTimeoutRecord: Long? = null
+    @Volatile
     var temporarilyDisableLock = false
         private set
 

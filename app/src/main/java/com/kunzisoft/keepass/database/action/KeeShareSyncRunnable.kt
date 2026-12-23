@@ -41,13 +41,12 @@ import com.kunzisoft.keepass.utils.getUriInputStream
 import com.kunzisoft.keepass.utils.getUriOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.locks.Lock
-import kotlin.concurrent.withLock
 
 /**
  * KeeShare synchronization of each shared group with its container (KeePassXC compatible):
@@ -58,6 +57,9 @@ import kotlin.concurrent.withLock
  *     to check that it was entirely written,
  *  4. save the database if the merge modified it.
  *
+ * The user can lock the database at any time except during the operations on the database itself
+ * ([DatabaseSession]), the synchronization then stops without any error.
+ *
  * Optionally, a new reference is first assigned to a group ([configureGroupId]).
  */
 class KeeShareSyncRunnable(
@@ -66,7 +68,7 @@ class KeeShareSyncRunnable(
     private val saveAllowed: Boolean,
     private val configureGroupId: GroupId?,
     private val configureReference: String?,
-    private val databaseLock: Lock,
+    private val databaseSession: DatabaseSession,
     challengeResponseRetriever: (HardwareKey, ByteArray?) -> ByteArray
 ) : SaveDatabaseRunnable(
     context,
@@ -92,24 +94,32 @@ class KeeShareSyncRunnable(
         // a slow or unreachable container does not block the other actions
         synchronized(LOCK) {
             try {
-                databaseLock.withLock {
+                databaseSession.withDatabase {
                     configureGroup()
                 }
                 synchronizeShares()
+            } catch (_: DatabaseClosedException) {
+                Log.i(TAG, "Database closed, KeeShare synchronization stopped")
+                return
             } catch (e: Exception) {
                 Log.e(TAG, "KeeShare synchronization failed", e)
                 setError(e)
             }
             if (databaseModified && result.isSuccess) {
                 // No reload flag, it would close the screens in edition, the group list is refreshed
-                databaseLock.withLock {
-                    if (saveAllowed) {
-                        // Save the database
-                        super.onActionRun()
-                        databaseSaved = result.isSuccess
-                    } else {
-                        database.indicateNotSavedData()
+                try {
+                    databaseSession.withDatabase {
+                        if (saveAllowed) {
+                            // Save the database
+                            super.onActionRun()
+                            databaseSaved = result.isSuccess
+                        } else {
+                            database.indicateNotSavedData()
+                        }
                     }
+                } catch (_: DatabaseClosedException) {
+                    // The container still has the changes, merged at the next opening
+                    Log.i(TAG, "Database closed before saving the KeeShare changes")
                 }
             }
         }
@@ -131,7 +141,7 @@ class KeeShareSyncRunnable(
     private fun synchronizeShares() {
         val limits = context.getLimits()
         val databaseUri = database.fileUri
-        val shares = databaseLock.withLock { database.getKeeShareGroups() }
+        val shares = databaseSession.withDatabase { database.getKeeShareGroups() }
         shares.forEach { (group, reference) ->
             val groupUuid = group.nodeId.toString()
             val containerUri = KeeShareSettings.getContainerUri(context, databaseUri, groupUuid)
@@ -147,6 +157,8 @@ class KeeShareSyncRunnable(
                 synchronizeShare(group, reference, containerUri, limits)
                 synchronizedShares++
                 KeeShareSettings.Status(System.currentTimeMillis(), KeeShareSettings.State.SUCCESS, null)
+            } catch (e: DatabaseClosedException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Unable to synchronize the KeeShare container", e)
                 val cause = if (e is UnreachableContainerException) e.cause else e
@@ -240,7 +252,7 @@ class KeeShareSyncRunnable(
     ) {
         if (!BuildConfig.DEBUG)
             return
-        report.apply {
+        val description = StringBuilder().apply {
             appendLine("Group: $groupUuid")
             appendLine("Container: ${containerUri ?: "no location stored for this database"}")
             if (containerUri != null) {
@@ -251,8 +263,36 @@ class KeeShareSyncRunnable(
                 appendLine("Document in provider: $access")
                 appendLine("Step: $currentStep")
             }
-            exception?.let { appendLine(it.stackTraceToString()) }
-            appendLine()
+        }
+        // The exception is already in the log
+        description.lineSequence().filter { it.isNotEmpty() }.forEach { Log.i(TAG, it) }
+        report.append(description)
+        exception?.let { report.appendLine(it.stackTraceToString()) }
+        report.appendLine()
+    }
+
+    /**
+     * Trace each step, attempt and error in the log of the debug build,
+     * without any content of the database
+     */
+    private fun logDebug(message: String, exception: Exception? = null) {
+        if (!BuildConfig.DEBUG)
+            return
+        if (exception == null)
+            Log.d(TAG, "KeeShare: $message")
+        else
+            Log.w(TAG, "KeeShare: $message", exception)
+    }
+
+    /**
+     * Wait before a new attempt, the database can be used and locked in the meantime
+     */
+    private fun waitBeforeRetry(seconds: Long) {
+        val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
+        while (System.nanoTime() < end) {
+            if (databaseSession.isClosed)
+                throw DatabaseClosedException()
+            TimeUnit.MILLISECONDS.sleep(CLOSED_CHECK_INTERVAL_MILLISECONDS)
         }
     }
 
@@ -266,37 +306,55 @@ class KeeShareSyncRunnable(
         val contentResolver = context.contentResolver
         // Last content sent, if the container only received a part of it
         var incompleteWrite: ByteArray? = null
-        var corruptedReads = 0
+        var failedReads = 0
         var attempt = 1
         while (attempt <= MAX_ATTEMPTS) {
             // 1. Read the container, empty or absent if new
             currentStep = "read metadata, attempt $attempt"
             val containerMetadata = readMetadata(containerUri)
-            currentStep = "read container, attempt $attempt"
-            val containerBytes = readContainer(containerUri)
+            currentStep = "read container, attempt $attempt, $failedReads failed reads"
+            logDebug("$currentStep, $containerMetadata")
+            val containerBytes = try {
+                readContainer(containerUri)
+            } catch (e: UnreachableContainerException) {
+                // The file can be temporarily not readable, if it is replaced by another device
+                if (!e.isTemporary || failedReads >= READ_RETRY_DELAYS_SECONDS.size)
+                    throw e
+                val delay = READ_RETRY_DELAYS_SECONDS[failedReads++]
+                logDebug("container not readable, new read in $delay s", e)
+                waitBeforeRetry(delay)
+                continue
+            }
             // The rest of an interrupted write contains nothing to merge, write it again
             val isIncompleteWrite = incompleteWrite?.let {
                 KeeShareContainer.isIncompleteCopy(containerBytes, it)
             } == true
             // 2. Merge and build the new container content, in memory
             currentStep = "merge and export, ${containerBytes.size} bytes read, attempt $attempt" +
-                    ", $corruptedReads corrupted reads"
-            val output = try {
-                databaseLock.withLock {
-                    mergeAndExport(
-                        group,
-                        reference,
-                        if (isIncompleteWrite) ByteArray(0) else containerBytes,
-                        limits
-                    )
-                } ?: return
+                    ", $failedReads failed reads"
+            logDebug(currentStep)
+            val bytes = try {
+                if (incompleteWrite != null && isIncompleteWrite && databaseSession.isClosed) {
+                    // Do not leave a damaged container, the content to write is already known
+                    incompleteWrite
+                } else {
+                    databaseSession.withDatabase {
+                        mergeAndExport(
+                            group,
+                            reference,
+                            if (isIncompleteWrite) ByteArray(0) else containerBytes,
+                            limits
+                        )
+                    }?.toByteArray() ?: return
+                }
             } catch (e: CorruptedDatabaseException) {
                 // Another device may still be sending the container, read it again later
-                if (corruptedReads >= CORRUPTED_READ_DELAYS_SECONDS.size)
+                if (failedReads >= READ_RETRY_DELAYS_SECONDS.size)
                     throw e
                 Log.w(TAG, "KeeShare container incomplete or damaged, ${containerBytes.size} bytes read")
-                TimeUnit.SECONDS.sleep(CORRUPTED_READ_DELAYS_SECONDS[corruptedReads])
-                corruptedReads++
+                val delay = READ_RETRY_DELAYS_SECONDS[failedReads++]
+                logDebug("container incomplete or damaged, new read in $delay s", e)
+                waitBeforeRetry(delay)
                 continue
             }
             // Do not overwrite a container modified since it was read, merge it again
@@ -307,8 +365,8 @@ class KeeShareSyncRunnable(
                 continue
             }
             // 3. Write the container and check its content
-            val bytes = output.toByteArray()
             currentStep = "write container, ${bytes.size} bytes, attempt $attempt"
+            logDebug(currentStep)
             withTimeout(WRITE_TIMEOUT_SECONDS) {
                 contentResolver.getUriOutputStream(containerUri)?.use { outputStream ->
                     outputStream.write(bytes)
@@ -357,10 +415,12 @@ class KeeShareSyncRunnable(
                 readContainer(uri)
             } catch (e: UnreachableContainerException) {
                 // The file can be temporarily not readable while it is replaced
+                logDebug("written container not readable", e)
                 if (isLastCheck || e.cause is TimeoutException)
                     throw e
                 continue
             }
+            logDebug("written container read, ${content.size} of ${written.size} bytes")
             when {
                 content.contentEquals(written) -> return WriteResult.COMPLETE
                 content.contentEquals(previous) -> if (isLastCheck)
@@ -469,7 +529,27 @@ class KeeShareSyncRunnable(
         }
     }
 
-    private class UnreachableContainerException(cause: Throwable?) : Exception(cause)
+    private class UnreachableContainerException(cause: Throwable?) : Exception(cause) {
+        // Do not wait again for a provider that does not answer or a missing document
+        val isTemporary: Boolean
+            get() = cause is IOException && cause !is FileNotFoundException
+    }
+
+    /**
+     * Opening of the database during which the synchronization was requested
+     */
+    interface DatabaseSession {
+        /** True as soon as the database is locked, even if it is opened again */
+        val isClosed: Boolean
+
+        /**
+         * Run [action] alone on the database, which can't be locked in the meantime
+         * @throws DatabaseClosedException if the database is closed
+         */
+        fun <T> withDatabase(action: () -> T): T
+    }
+
+    class DatabaseClosedException : Exception()
 
     override fun onFinishRun() {
         result.data = Bundle().apply {
@@ -499,8 +579,9 @@ class KeeShareSyncRunnable(
         private const val MAX_ATTEMPTS = 3
         private const val READ_TIMEOUT_SECONDS = 30L
         private const val WRITE_TIMEOUT_SECONDS = 60L
-        // Delay before each new read of an incomplete or damaged container
-        private val CORRUPTED_READ_DELAYS_SECONDS = longArrayOf(2, 5, 10)
+        // Delay before each new read of a container not readable, incomplete or damaged
+        private val READ_RETRY_DELAYS_SECONDS = longArrayOf(2, 5, 10)
+        private const val CLOSED_CHECK_INTERVAL_MILLISECONDS = 200L
         // Delay before each check of the written container, increasing
         private val WRITE_CHECK_DELAYS_SECONDS = longArrayOf(0, 1, 2, 4, 8, 15, 30)
 
