@@ -29,8 +29,10 @@ import com.kunzisoft.keepass.R
 import com.kunzisoft.keepass.database.ContextualDatabase
 import com.kunzisoft.keepass.database.element.Group
 import com.kunzisoft.keepass.database.element.GroupId
+import com.kunzisoft.keepass.database.exception.CorruptedDatabaseException
 import com.kunzisoft.keepass.database.exception.DatabaseOutputException
 import com.kunzisoft.keepass.database.exception.InvalidCredentialsDatabaseException
+import com.kunzisoft.keepass.database.keeshare.KeeShareContainer
 import com.kunzisoft.keepass.database.keeshare.KeeShareReference
 import com.kunzisoft.keepass.hardware.HardwareKey
 import com.kunzisoft.keepass.keeshare.KeeShareSettings
@@ -39,6 +41,7 @@ import com.kunzisoft.keepass.utils.getUriInputStream
 import com.kunzisoft.keepass.utils.getUriOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -51,7 +54,8 @@ import kotlin.concurrent.withLock
  *  1. read the container (an unreachable container, offline WebDAV for example, is skipped),
  *  2. merge it in the shared group if the reference imports,
  *  3. write the shared group in the container if the reference exports and the content differs,
- *     after checking the container was not modified in the meantime,
+ *     after checking the container was not modified in the meantime, then read it again
+ *     to check that it was entirely written,
  *  4. save the database if the merge modified it.
  *
  * Optionally, a new reference is first assigned to a group ([configureGroupId]).
@@ -172,6 +176,8 @@ class KeeShareSyncRunnable(
         val (state, message) = when {
             exception is InvalidCredentialsDatabaseException ->
                 KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_password)
+            exception is CorruptedDatabaseException ->
+                KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_corrupted)
             cause is SecurityException || access == ContainerAccess.DENIED ->
                 KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_permission)
             access == ContainerAccess.MISSING ->
@@ -258,26 +264,49 @@ class KeeShareSyncRunnable(
         limits: com.kunzisoft.keepass.database.crypto.kdf.Limits
     ) {
         val contentResolver = context.contentResolver
-        for (attempt in 1..MAX_ATTEMPTS) {
+        // Last content sent, if the container only received a part of it
+        var incompleteWrite: ByteArray? = null
+        var corruptedReads = 0
+        var attempt = 1
+        while (attempt <= MAX_ATTEMPTS) {
             // 1. Read the container, empty or absent if new
             currentStep = "read metadata, attempt $attempt"
             val containerMetadata = readMetadata(containerUri)
             currentStep = "read container, attempt $attempt"
-            val containerBytes = withTimeout(READ_TIMEOUT_SECONDS) {
-                contentResolver.getUriInputStream(containerUri)?.use { it.readBytes() }
-                    ?: throw UnreachableContainerException(null)
-            }
+            val containerBytes = readContainer(containerUri)
+            // The rest of an interrupted write contains nothing to merge, write it again
+            val isIncompleteWrite = incompleteWrite?.let {
+                KeeShareContainer.isIncompleteCopy(containerBytes, it)
+            } == true
             // 2. Merge and build the new container content, in memory
-            currentStep = "merge and export, ${containerBytes.size} bytes read, attempt $attempt"
-            val output = databaseLock.withLock {
-                mergeAndExport(group, reference, containerBytes, limits)
-            } ?: return
+            currentStep = "merge and export, ${containerBytes.size} bytes read, attempt $attempt" +
+                    ", $corruptedReads corrupted reads"
+            val output = try {
+                databaseLock.withLock {
+                    mergeAndExport(
+                        group,
+                        reference,
+                        if (isIncompleteWrite) ByteArray(0) else containerBytes,
+                        limits
+                    )
+                } ?: return
+            } catch (e: CorruptedDatabaseException) {
+                // Another device may still be sending the container, read it again later
+                if (corruptedReads >= CORRUPTED_READ_DELAYS_SECONDS.size)
+                    throw e
+                Log.w(TAG, "KeeShare container incomplete or damaged, ${containerBytes.size} bytes read")
+                TimeUnit.SECONDS.sleep(CORRUPTED_READ_DELAYS_SECONDS[corruptedReads])
+                corruptedReads++
+                continue
+            }
             // Do not overwrite a container modified since it was read, merge it again
             currentStep = "check container before writing, attempt $attempt"
             if (containerMetadata != null && containerMetadata != readMetadata(containerUri)) {
                 Log.i(TAG, "KeeShare container modified during the synchronization, attempt $attempt")
+                attempt++
                 continue
             }
+            // 3. Write the container and check its content
             val bytes = output.toByteArray()
             currentStep = "write container, ${bytes.size} bytes, attempt $attempt"
             withTimeout(WRITE_TIMEOUT_SECONDS) {
@@ -285,9 +314,65 @@ class KeeShareSyncRunnable(
                     outputStream.write(bytes)
                 } ?: throw UnreachableContainerException(null)
             }
-            return
+            currentStep = "check written container, ${bytes.size} bytes, attempt $attempt"
+            when (checkWrittenContainer(containerUri, containerBytes, bytes)) {
+                WriteResult.COMPLETE -> return
+                WriteResult.INCOMPLETE -> incompleteWrite = bytes
+                // Written by another device in the meantime, merge it
+                WriteResult.REPLACED -> incompleteWrite = null
+            }
+            Log.w(TAG, "KeeShare container not written as expected, attempt $attempt")
+            attempt++
         }
+        if (incompleteWrite != null)
+            throw CorruptedDatabaseException()
         throw DatabaseOutputException("Container modified continuously")
+    }
+
+    private fun readContainer(uri: Uri): ByteArray {
+        return withTimeout(READ_TIMEOUT_SECONDS) {
+            context.contentResolver.getUriInputStream(uri)?.use { it.readBytes() }
+                ?: throw UnreachableContainerException(null)
+        }
+    }
+
+    private enum class WriteResult {
+        COMPLETE, INCOMPLETE, REPLACED
+    }
+
+    /**
+     * Read the container until it has the [written] content. A document provider can send
+     * the file after the stream is closed, and without any error if it fails (DAVx5 does it).
+     * An [UnreachableContainerException] is thrown if the container still has its [previous] content.
+     */
+    private fun checkWrittenContainer(
+        uri: Uri,
+        previous: ByteArray,
+        written: ByteArray
+    ): WriteResult {
+        for (delay in WRITE_CHECK_DELAYS_SECONDS) {
+            TimeUnit.SECONDS.sleep(delay)
+            val isLastCheck = delay == WRITE_CHECK_DELAYS_SECONDS.last()
+            val content = try {
+                readContainer(uri)
+            } catch (e: UnreachableContainerException) {
+                // The file can be temporarily not readable while it is replaced
+                if (isLastCheck || e.cause is TimeoutException)
+                    throw e
+                continue
+            }
+            when {
+                content.contentEquals(written) -> return WriteResult.COMPLETE
+                content.contentEquals(previous) -> if (isLastCheck)
+                    throw UnreachableContainerException(
+                        IOException(context.getString(R.string.keeshare_error_not_written))
+                    )
+                KeeShareContainer.isIncompleteCopy(content, written) -> if (isLastCheck)
+                    return WriteResult.INCOMPLETE
+                else -> return WriteResult.REPLACED
+            }
+        }
+        return WriteResult.INCOMPLETE
     }
 
     /**
@@ -414,6 +499,10 @@ class KeeShareSyncRunnable(
         private const val MAX_ATTEMPTS = 3
         private const val READ_TIMEOUT_SECONDS = 30L
         private const val WRITE_TIMEOUT_SECONDS = 60L
+        // Delay before each new read of an incomplete or damaged container
+        private val CORRUPTED_READ_DELAYS_SECONDS = longArrayOf(2, 5, 10)
+        // Delay before each check of the written container, increasing
+        private val WRITE_CHECK_DELAYS_SECONDS = longArrayOf(0, 1, 2, 4, 8, 15, 30)
 
         const val KEESHARE_DATABASE_MODIFIED_KEY = "KEESHARE_DATABASE_MODIFIED_KEY"
         const val KEESHARE_DATABASE_SAVED_KEY = "KEESHARE_DATABASE_SAVED_KEY"

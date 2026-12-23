@@ -809,6 +809,8 @@
     <string name="keeshare_status_error">Errore: %1$s</string>
     <string name="keeshare_status_not_configured">Nessun file contenitore scelto su questo dispositivo</string>
     <string name="keeshare_error_password">Password del contenitore errata</string>
+    <string name="keeshare_error_corrupted">Il file contenitore è incompleto o danneggiato</string>
+    <string name="keeshare_error_not_written">Il nuovo contenuto non è arrivato allo spazio di archiviazione del file contenitore</string>
     <string name="keeshare_error_missing">Il file contenitore è stato sostituito o eliminato, sceglilo di nuovo</string>
     <string name="keeshare_error_permission">Accesso al file contenitore negato, sceglilo di nuovo</string>
     <string name="keeshare_error_timeout">Nessuna risposta dallo spazio di archiviazione del file contenitore</string>

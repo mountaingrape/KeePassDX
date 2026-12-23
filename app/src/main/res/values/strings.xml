@@ -844,6 +844,8 @@
     <string name="keeshare_status_error">Error: %1$s</string>
     <string name="keeshare_status_not_configured">No container file chosen on this device</string>
     <string name="keeshare_error_password">Wrong container password</string>
+    <string name="keeshare_error_corrupted">The container file is incomplete or damaged</string>
+    <string name="keeshare_error_not_written">The new content was not received by the storage of the container file</string>
     <string name="keeshare_error_missing">The container file was replaced or deleted, choose it again</string>
     <string name="keeshare_error_permission">Access to the container file denied, choose it again</string>
     <string name="keeshare_error_timeout">No answer from the storage of the container file</string>
