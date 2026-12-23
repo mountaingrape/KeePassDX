@@ -84,11 +84,16 @@ App layer (`app/`):
   DAVx5 uploads after the stream is closed and reports no failure, so a written
   container is read again until its content is the expected one (60 s at most):
   a truncated upload is written again, a missing one is OFFLINE. A container
-  incomplete or damaged when read (`CorruptedDatabaseException`) is read again
-  after 2, 5 and 10 s, then is an ERROR and is never overwritten.
+  not readable, incomplete or damaged (`CorruptedDatabaseException`) is read
+  again after 2, 5 and 10 s. If it stays damaged it is an ERROR and is never
+  overwritten. DAVx5 answers `EIO` if the file, or only its date, changes between
+  its HEAD and GET requests (HTTP 412). The debug build logs every attempt.
+  The database can be used and locked during the synchronization, except during
+  the operations on the database itself (`DatabaseSession`).
 - `services/DatabaseTaskNotificationService`: action
   `ACTION_DATABASE_KEESHARE_SYNC_TASK`, run silently; a fair `ReentrantLock`
-  serializes it with the other database actions. A sync is requested after
+  serializes it with the other database actions, whose progress dialog must not
+  wait for it (`mSilentActionRunning`). A sync is requested after
   load, merge, reload and every save; a request during a running sync is queued.
 - `GroupActivity`: drawer item "Synchronize KeeShare", sync on resume throttled
   to 60 s. The edit dialog of an existing group (`GroupEditDialogFragment`) has a
