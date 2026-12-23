@@ -81,6 +81,11 @@ App layer (`app/`):
   document metadata did not change before writing (max 3 attempts), saves the
   main database if modified and auto-save is allowed. Per-share status:
   SUCCESS, OFFLINE (unreachable container, skipped), ERROR.
+  DAVx5 uploads after the stream is closed and reports no failure, so a written
+  container is read again until its content is the expected one (60 s at most):
+  a truncated upload is written again, a missing one is OFFLINE. A container
+  incomplete or damaged when read (`CorruptedDatabaseException`) is read again
+  after 2, 5 and 10 s, then is an ERROR and is never overwritten.
 - `services/DatabaseTaskNotificationService`: action
   `ACTION_DATABASE_KEESHARE_SYNC_TASK`, run silently; a fair `ReentrantLock`
   serializes it with the other database actions. A sync is requested after
@@ -95,14 +100,15 @@ App layer (`app/`):
 
 ## Status and known limits
 
-- Unit tests pass (9 in `database/src/test/.../keeshare/KeeShareTest.kt`).
+- Unit tests pass (11 in `database/src/test/.../keeshare/KeeShareTest.kt`).
 - Tested on 2026-12-23 in an emulator (Android 16, API 36), with the container
   on a WebDAV server reached through DAVx5 4.5.24.1, against the KeePassXC 2.8.0
   and 2.7.10 GUIs. Not yet tested on a physical device.
 - Works with both versions, whichever side creates the container: new entries,
   edits, permanent deletions, conflicts (the newest wins, the other goes to the
   history). A wrong password leaves the container untouched, an unreachable
-  server is recovered at the next synchronization.
+  server is recovered at the next synchronization. Slow, truncated and refused
+  uploads were simulated with a proxy in front of the WebDAV server.
 - With KeePassXC 2.7.10 only the position in the subgroups is unreliable, no
   entry is lost: an entry created or moved in a subgroup by 2.7.10 arrives in the
   root of the shared group. Existing subgroups are kept on the device, which
