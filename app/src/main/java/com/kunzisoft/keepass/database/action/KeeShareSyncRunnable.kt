@@ -80,6 +80,7 @@ class KeeShareSyncRunnable(
 
     private var databaseModified = false
     private var databaseSaved = false
+    private var unsavedChanges = false
     private var synchronizedShares = 0
     private var failedShares = 0
     // Reason of the first failure, to show it directly
@@ -90,13 +91,23 @@ class KeeShareSyncRunnable(
     private var currentStep = ""
 
     override fun onActionRun() {
+        try {
+            // Saved without waiting for the synchronization, to not lose the new reference
+            // if the database is locked in the meantime
+            databaseSession.withDatabase {
+                configureGroup()
+                saveChanges()
+            }
+        } catch (_: DatabaseClosedException) {
+            Log.i(TAG, "Database closed before the configuration of the KeeShare group")
+            return
+        }
+        if (!result.isSuccess)
+            return
         // The network operations are made without the database lock,
         // a slow or unreachable container does not block the other actions
         synchronized(LOCK) {
             try {
-                databaseSession.withDatabase {
-                    configureGroup()
-                }
                 synchronizeShares()
             } catch (_: DatabaseClosedException) {
                 Log.i(TAG, "Database closed, KeeShare synchronization stopped")
@@ -105,23 +116,30 @@ class KeeShareSyncRunnable(
                 Log.e(TAG, "KeeShare synchronization failed", e)
                 setError(e)
             }
-            if (databaseModified && result.isSuccess) {
-                // No reload flag, it would close the screens in edition, the group list is refreshed
+            if (result.isSuccess) {
                 try {
                     databaseSession.withDatabase {
-                        if (saveAllowed) {
-                            // Save the database
-                            super.onActionRun()
-                            databaseSaved = result.isSuccess
-                        } else {
-                            database.indicateNotSavedData()
-                        }
+                        saveChanges()
                     }
                 } catch (_: DatabaseClosedException) {
                     // The container still has the changes, merged at the next opening
                     Log.i(TAG, "Database closed before saving the KeeShare changes")
                 }
             }
+        }
+    }
+
+    private fun saveChanges() {
+        if (!unsavedChanges)
+            return
+        unsavedChanges = false
+        // No reload flag, it would close the screens in edition, the group list is refreshed
+        if (saveAllowed) {
+            // Save the database
+            super.onActionRun()
+            databaseSaved = result.isSuccess
+        } else {
+            database.indicateNotSavedData()
         }
     }
 
@@ -136,6 +154,7 @@ class KeeShareSyncRunnable(
         }
         group.touch(modified = true, touchParents = false)
         databaseModified = true
+        unsavedChanges = true
     }
 
     private fun synchronizeShares() {
@@ -461,6 +480,7 @@ class KeeShareSyncRunnable(
             )
             if (importResult.databaseModified) {
                 databaseModified = true
+                unsavedChanges = true
             }
             containerFingerprint = importResult.containerFingerprint
         }
