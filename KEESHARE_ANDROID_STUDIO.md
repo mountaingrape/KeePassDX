@@ -97,8 +97,8 @@ clic destro → **Run 'KeeShareTest'**. Per tutti i test del database:
 ## 8. Usare KeeShare nell'app
 
 1. Apri il database (meglio una copia, durante le prove).
-2. Entra nel gruppo da condividere.
-3. Menu laterale → **Condividi questo gruppo (KeeShare)…**:
+2. Tieni premuto il gruppo da condividere e tocca **⋮ → Modifica**.
+3. In fondo al dialogo tocca **Condividi con KeeShare…**:
    - modalità: *Sincronizza* (in entrambi i sensi), *Importa* o *Esporta*;
    - password del contenitore (la stessa impostata in KeePassXC);
    - *Mantieni sottogruppi* se vuoi condividere anche i sottogruppi;
@@ -106,7 +106,7 @@ clic destro → **Run 'KeeShareTest'**. Per tutti i test del database:
      DAVx5) oppure **Crea** un file nuovo.
 4. La sincronizzazione parte da sola all'apertura del database, dopo ogni
    salvataggio e quando l'app torna in primo piano. Per lanciarla a mano: menu
-   laterale → **Sincronizza le condivisioni**.
+   laterale → **Sincronizza KeeShare**.
 5. Se il WebDAV non è raggiungibile, la condivisione viene saltata e segnata
    *offline*; le modifiche verranno unite alla sincronizzazione successiva.
 

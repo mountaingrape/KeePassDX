@@ -85,9 +85,12 @@ App layer (`app/`):
   `ACTION_DATABASE_KEESHARE_SYNC_TASK`, run silently; a fair `ReentrantLock`
   serializes it with the other database actions. A sync is requested after
   load, merge, reload and every save; a request during a running sync is queued.
-- `GroupActivity`: drawer items "KeeShare" configure/sync, sync on resume
-  throttled to 60 s. `activities/dialogs/KeeShareDialogFragment` configures a
-  group (type, password, keep groups, container chosen or created with SAF).
+- `GroupActivity`: drawer item "Synchronize KeeShare", sync on resume throttled
+  to 60 s. The edit dialog of an existing group (`GroupEditDialogFragment`) has a
+  button that opens `KeeShareDialogFragment` (type, password, keep groups,
+  container chosen or created with SAF), applied by its own OK.
+- `UpdateGroupRunnable` keeps the current custom data of the group: the group
+  info of the edit dialog can hold an older KeeShare reference.
 - `utils/UriUtil` keeps the persisted permissions of container URIs.
 
 ## Status and known limits
