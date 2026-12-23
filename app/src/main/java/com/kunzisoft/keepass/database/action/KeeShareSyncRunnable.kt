@@ -186,7 +186,8 @@ class KeeShareSyncRunnable(
         cause: Throwable?
     ): KeeShareSettings.Status {
         val (state, message) = when {
-            exception is OldDavx5Exception ->
+            // Once DAVx5 is updated, the old location is only missing
+            exception is OldDavx5Exception && access != ContainerAccess.MISSING ->
                 KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_old_davx5)
             exception is InvalidCredentialsDatabaseException ->
                 KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_password)

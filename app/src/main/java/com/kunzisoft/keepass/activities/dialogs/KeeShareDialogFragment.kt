@@ -186,11 +186,13 @@ class KeeShareDialogFragment : DatabaseDialogFragment() {
             uri.getDocumentFile(requireContext())?.name
         } catch (_: Exception) {
             null
-        } ?: uri.lastPathSegment
+        }
     }
 
     private fun updateContainerName() {
-        containerNameView?.text = containerName() ?: getString(R.string.keeshare_container_none)
+        containerNameView?.text = containerName() ?: getString(
+            if (mContainerUri == null) R.string.keeshare_container_none else R.string.keeshare_error_missing
+        )
     }
 
     private fun statusText(status: KeeShareSettings.Status?): String {
