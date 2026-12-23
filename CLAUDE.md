@@ -49,6 +49,8 @@ Work happens on the `claude/keeshare-sync` branch, based on upstream `0d061d3`
   shared group (same UUID, reference removed), with entries and history,
   subgroups only when KeepGroups is set, used custom icons and all deleted
   objects.
+- `KeepGroups` exists since KeePassXC 2.8.0. Older versions (checked: 2.7.10)
+  ignore it: they read the subgroups of a container but always write a flat one.
 - The Path field is kept as read; on Android the container URI is stored
   per device in `KeeShareSettings` (key `sha256(database uri)|group uuid`).
 
@@ -91,7 +93,19 @@ App layer (`app/`):
 ## Status and known limits
 
 - Unit tests pass (9 in `database/src/test/.../keeshare/KeeShareTest.kt`).
-- Not yet tested on a device or against KeePassXC.
+- Tested on 2026-12-23 in an emulator (Android 16, API 36), with the container
+  on a WebDAV server reached through DAVx5 4.5.24.1, against the KeePassXC 2.8.0
+  and 2.7.10 GUIs. Not yet tested on a physical device.
+- Works with both versions, whichever side creates the container: new entries,
+  edits, permanent deletions, conflicts (the newest wins, the other goes to the
+  history). A wrong password leaves the container untouched, an unreachable
+  server is recovered at the next synchronization.
+- With KeePassXC 2.7.10 only the position in the subgroups is unreliable, no
+  entry is lost: an entry created or moved in a subgroup by 2.7.10 arrives in the
+  root of the shared group. Existing subgroups are kept on the device, which
+  writes them again in the container after each flat export of 2.7.10.
+- KeePassXC 2.7.10 crashed once when started with `--pw-stdin` while the container
+  did not exist; opening the database from its window works.
 - Moving an entry to the recycle bin is not propagated as a deletion (same as
   KeePassXC). Field references `{REF:...}` are copied as text, not resolved.
 - Containers are written with AES-KDF, 500000 rounds.
