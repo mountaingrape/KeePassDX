@@ -389,10 +389,13 @@ class GroupActivity : DatabaseLockActivity() {
                         }
                     }
                     R.id.menu_keeshare_sync -> {
+                        // The result is shown in this screen
+                        drawerLayout?.closeDrawer(GravityCompat.START)
                         mKeeShareManualSync = true
                         mDatabaseViewModel.synchronizeKeeShare()
                     }
                     R.id.menu_keeshare_configure -> {
+                        drawerLayout?.closeDrawer(GravityCompat.START)
                         mGroupViewModel.mainGroup?.nodeId?.let { groupId ->
                             KeeShareDialogFragment.getInstance(groupId)
                                 .show(supportFragmentManager, KeeShareDialogFragment.TAG)
