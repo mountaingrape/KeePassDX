@@ -73,6 +73,7 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
     private lateinit var autoTypeSequenceView: TextView
     private lateinit var tagsContainerView: TextInputLayout
     private lateinit var tagsCompletionView: TagsCompletionView
+    private lateinit var keeShareButtonView: View
     private var tagsAdapter: FilteredArrayAdapter<String>? = null
 
     enum class EditGroupDialogAction {
@@ -150,6 +151,11 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
             setAdapter(tagsAdapter)
         }
         tagsContainerView.visibility = if (database.allowTags()) View.VISIBLE else View.GONE
+
+        // Only an existing group can be shared
+        keeShareButtonView.visibility =
+            if (mEditGroupDialogAction == UPDATE && database.isKeeShareAllowed())
+                View.VISIBLE else View.GONE
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -168,6 +174,7 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
             autoTypeSequenceView = root.findViewById(R.id.group_edit_auto_type_sequence)
             tagsContainerView = root.findViewById(R.id.group_tags_label)
             tagsCompletionView = root.findViewById(R.id.group_tags_completion_view)
+            keeShareButtonView = root.findViewById(R.id.group_edit_keeshare)
 
             // Retrieve the textColor to tint the icon
             val ta = activity.theme.obtainStyledAttributes(intArrayOf(android.R.attr.textColor))
@@ -197,6 +204,10 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
             }
             expirationView.setOnDateClickListener = { dateInstant ->
                 mGroupEditViewModel.requestDateTimeSelection(dateInstant)
+            }
+            keeShareButtonView.setOnClickListener {
+                KeeShareDialogFragment.getInstance(mGroupInfo.nodeId)
+                    .show(parentFragmentManager, KeeShareDialogFragment.TAG)
             }
 
             val builder = AlertDialog.Builder(activity)

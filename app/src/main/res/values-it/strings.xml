@@ -787,8 +787,8 @@
     <string name="invalid_db_hmac">Verifica della firma del database fallita. Può essere causato da un file corrotto o una modifica esterna all\'app.</string>
     <string name="show_database_action_messages_title">Mostra messaggi di caricamento e salvataggio</string>
     <string name="show_database_action_messages_summary">Mostra un messaggio quando il database viene caricato, salvato, fuso o ricaricato</string>
-    <string name="menu_keeshare_configure">Condividi questo gruppo (KeeShare)…</string>
-    <string name="menu_keeshare_sync">Sincronizza le condivisioni</string>
+    <string name="keeshare_configure">Condividi con KeeShare…</string>
+    <string name="menu_keeshare_sync">Sincronizza KeeShare</string>
     <string name="keeshare_synchronizing">Sincronizzazione delle condivisioni</string>
     <string name="keeshare_description">Sincronizza questo gruppo con un file contenitore condiviso con KeePassXC, per esempio un file su un server WebDAV reso accessibile da DAVx⁵. Quando il file non è raggiungibile, la sincronizzazione viene saltata e ritentata più tardi.</string>
     <string name="keeshare_type_inactive">Inattiva</string>

@@ -822,8 +822,8 @@
     <string name="first_chars">First chars</string>
     <string name="check">Check</string>
     <string name="keeshare_title">KeeShare</string>
-    <string name="menu_keeshare_configure">Share this group (KeeShare)…</string>
-    <string name="menu_keeshare_sync">Synchronize shares</string>
+    <string name="keeshare_configure">Share with KeeShare…</string>
+    <string name="menu_keeshare_sync">Synchronize KeeShare</string>
     <string name="keeshare_synchronizing">Synchronizing shares</string>
     <string name="keeshare_description">Synchronize this group with a container file shared with KeePassXC, for example a file on a WebDAV server made accessible by DAVx⁵. When the file cannot be reached, the synchronization is skipped and retried later.</string>
     <string name="keeshare_type_inactive">Inactive</string>

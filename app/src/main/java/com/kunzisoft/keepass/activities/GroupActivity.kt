@@ -57,7 +57,6 @@ import com.kunzisoft.keepass.BuildConfig
 import com.kunzisoft.keepass.R
 import com.kunzisoft.keepass.activities.dialogs.GroupDialogFragment
 import com.kunzisoft.keepass.activities.dialogs.GroupEditDialogFragment
-import com.kunzisoft.keepass.activities.dialogs.KeeShareDialogFragment
 import com.kunzisoft.keepass.activities.dialogs.KeeShareReportDialogFragment
 import com.kunzisoft.keepass.database.action.KeeShareSyncRunnable
 import com.kunzisoft.keepass.activities.dialogs.MainCredentialDialogFragment
@@ -393,13 +392,6 @@ class GroupActivity : DatabaseLockActivity() {
                         drawerLayout?.closeDrawer(GravityCompat.START)
                         mKeeShareManualSync = true
                         mDatabaseViewModel.synchronizeKeeShare()
-                    }
-                    R.id.menu_keeshare_configure -> {
-                        drawerLayout?.closeDrawer(GravityCompat.START)
-                        mGroupViewModel.mainGroup?.nodeId?.let { groupId ->
-                            KeeShareDialogFragment.getInstance(groupId)
-                                .show(supportFragmentManager, KeeShareDialogFragment.TAG)
-                        }
                     }
                     R.id.menu_lock_all -> {
                         lockAndExit()
@@ -1143,9 +1135,7 @@ class GroupActivity : DatabaseLockActivity() {
             menu.findItem(R.id.menu_app_settings)?.isVisible = modeCondition
             menu.findItem(R.id.menu_merge_from)?.isVisible = mGroupViewModel.mergeFromDatabaseActionAllowed() && modeCondition
             menu.findItem(R.id.menu_save_copy_to)?.isVisible = mGroupViewModel.copyToDatabaseActionAllowed() && modeCondition
-            val keeShareAllowed = mDatabase?.isKeeShareAllowed() == true && modeCondition
-            menu.findItem(R.id.menu_keeshare_configure)?.isVisible = keeShareAllowed
-            menu.findItem(R.id.menu_keeshare_sync)?.isVisible = keeShareAllowed
+            menu.findItem(R.id.menu_keeshare_sync)?.isVisible = mDatabase?.isKeeShareAllowed() == true && modeCondition
             menu.findItem(R.id.menu_about)?.isVisible = modeCondition
             menu.findItem(R.id.menu_contribute)?.apply {
                 title = getString(if (BuildConfig.CLOSED_STORE) R.string.get_keepro else R.string.contribute)
