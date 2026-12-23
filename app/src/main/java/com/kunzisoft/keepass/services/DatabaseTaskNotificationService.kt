@@ -523,7 +523,8 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                         if (isSilentAction)
                             mSilentActionRunning--
                         mActionRunning--
-                        if (mActionRunning == 0) {
+                        // The progress dialog of an action does not wait for a background action
+                        if (mActionRunning == mSilentActionRunning) {
                             mActionTaskListeners.forEach { actionTaskListener ->
                                 actionTaskListener.onActionStopped(database)
                             }
@@ -581,7 +582,7 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
                 }
             }
 
-        if (mActionRunning == 0 ||
+        if (mActionRunning == mSilentActionRunning ||
             (intentAction != ACTION_DATABASE_TOUCH_ENTRY_TASK
                     && intentAction != ACTION_DATABASE_TOUCH_GROUP_TASK
                     && intentAction != ACTION_DATABASE_KEESHARE_SYNC_TASK)) {
