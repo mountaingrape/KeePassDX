@@ -809,8 +809,11 @@
     <string name="keeshare_status_error">Errore: %1$s</string>
     <string name="keeshare_status_not_configured">Nessun file contenitore scelto su questo dispositivo</string>
     <string name="keeshare_error_password">Password del contenitore errata</string>
+    <string name="keeshare_error_missing">Il file contenitore è stato sostituito o eliminato, sceglilo di nuovo</string>
+    <string name="keeshare_error_permission">Accesso al file contenitore negato, sceglilo di nuovo</string>
+    <string name="keeshare_error_timeout">Nessuna risposta dallo spazio di archiviazione del file contenitore</string>
     <string name="keeshare_sync_success">Condivisioni sincronizzate</string>
-    <string name="keeshare_sync_failed">%1$d condivisione/i non sincronizzate, vedi le impostazioni KeeShare del gruppo</string>
+    <string name="keeshare_sync_failed">%1$d condivisione/i non sincronizzate: %2$s</string>
     <string name="keeshare_sync_none">Nessuna condivisione configurata su questo dispositivo</string>
     <string name="keeshare_not_available">KeeShare richiede un database KDBX</string>
 </resources>

@@ -199,7 +199,9 @@ class KeeShareDialogFragment : DatabaseDialogFragment() {
         val time = DateUtils.getRelativeTimeSpanString(status.time).toString()
         return when (status.state) {
             KeeShareSettings.State.SUCCESS -> getString(R.string.keeshare_status_success, time)
-            KeeShareSettings.State.OFFLINE -> getString(R.string.keeshare_status_offline, time)
+            KeeShareSettings.State.OFFLINE ->
+                getString(R.string.keeshare_status_offline, time) +
+                        (status.message?.let { "\n$it" } ?: "")
             KeeShareSettings.State.ERROR ->
                 getString(R.string.keeshare_status_error, status.message ?: "") + " ($time)"
             KeeShareSettings.State.NOT_CONFIGURED -> getString(R.string.keeshare_status_not_configured)

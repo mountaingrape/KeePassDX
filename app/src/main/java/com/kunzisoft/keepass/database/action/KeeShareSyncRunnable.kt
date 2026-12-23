@@ -24,6 +24,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.util.Log
+import com.kunzisoft.keepass.BuildConfig
 import com.kunzisoft.keepass.R
 import com.kunzisoft.keepass.database.ContextualDatabase
 import com.kunzisoft.keepass.database.element.Group
@@ -75,6 +76,12 @@ class KeeShareSyncRunnable(
     private var databaseSaved = false
     private var synchronizedShares = 0
     private var failedShares = 0
+    // Reason of the first failure, to show it directly
+    private var failureMessage: String? = null
+
+    // TODO Remove after the KeeShare tests, technical report shown by the debug build only
+    private val report = StringBuilder()
+    private var currentStep = ""
 
     override fun onActionRun() {
         // The network operations are made without the database lock,
@@ -129,31 +136,117 @@ class KeeShareSyncRunnable(
                     context, databaseUri, groupUuid,
                     KeeShareSettings.Status(System.currentTimeMillis(), KeeShareSettings.State.NOT_CONFIGURED, null)
                 )
+                addToReport(groupUuid, null, null, null)
                 return@forEach
             }
             val status = try {
                 synchronizeShare(group, reference, containerUri, limits)
                 synchronizedShares++
                 KeeShareSettings.Status(System.currentTimeMillis(), KeeShareSettings.State.SUCCESS, null)
-            } catch (e: UnreachableContainerException) {
-                Log.w(TAG, "KeeShare container unreachable", e)
-                failedShares++
-                KeeShareSettings.Status(System.currentTimeMillis(), KeeShareSettings.State.OFFLINE, e.cause?.message)
-            } catch (e: InvalidCredentialsDatabaseException) {
-                failedShares++
-                KeeShareSettings.Status(
-                    System.currentTimeMillis(), KeeShareSettings.State.ERROR,
-                    context.getString(R.string.keeshare_error_password)
-                )
             } catch (e: Exception) {
                 Log.e(TAG, "Unable to synchronize the KeeShare container", e)
+                val cause = if (e is UnreachableContainerException) e.cause else e
+                // Do not wait again for a provider that does not answer
+                val access = if (cause is TimeoutException)
+                    ContainerAccess.UNKNOWN else getContainerAccess(containerUri)
+                addToReport(groupUuid, containerUri, access, e)
                 failedShares++
-                KeeShareSettings.Status(
-                    System.currentTimeMillis(), KeeShareSettings.State.ERROR,
-                    e.message ?: e.javaClass.simpleName
-                )
+                failureStatus(access, e, cause).also {
+                    if (failureMessage == null)
+                        failureMessage = it.message
+                }
             }
             KeeShareSettings.setStatus(context, databaseUri, groupUuid, status)
+        }
+    }
+
+    /**
+     * Distinguish a container temporarily unreachable, retried later,
+     * from an error that needs an action of the user
+     */
+    private fun failureStatus(
+        access: ContainerAccess,
+        exception: Exception,
+        cause: Throwable?
+    ): KeeShareSettings.Status {
+        val (state, message) = when {
+            exception is InvalidCredentialsDatabaseException ->
+                KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_password)
+            cause is SecurityException || access == ContainerAccess.DENIED ->
+                KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_permission)
+            access == ContainerAccess.MISSING ->
+                KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_missing)
+            cause is TimeoutException ->
+                KeeShareSettings.State.OFFLINE to context.getString(R.string.keeshare_error_timeout)
+            else -> {
+                val state = if (exception is UnreachableContainerException)
+                    KeeShareSettings.State.OFFLINE else KeeShareSettings.State.ERROR
+                state to (cause?.message ?: (cause ?: exception).javaClass.simpleName)
+            }
+        }
+        return KeeShareSettings.Status(System.currentTimeMillis(), state, message)
+    }
+
+    private enum class ContainerAccess {
+        KNOWN, MISSING, DENIED, UNKNOWN
+    }
+
+    /**
+     * Ask the document provider if it still knows the container. A provider can assign a new
+     * identifier to a file deleted then created again (DAVx5 does it when it lists the folder
+     * in the meantime): the location stored here is then definitively invalid, even if
+     * a file with the same name exists.
+     */
+    private fun getContainerAccess(uri: Uri): ContainerAccess {
+        if (uri.scheme != "content")
+            return ContainerAccess.UNKNOWN
+        return try {
+            withTimeout(READ_TIMEOUT_SECONDS) {
+                context.contentResolver.query(
+                    uri,
+                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+                    null, null, null
+                ).use { cursor ->
+                    // DocumentsProvider returns null if the document is not found
+                    if (cursor?.moveToFirst() == true)
+                        ContainerAccess.KNOWN
+                    else
+                        ContainerAccess.MISSING
+                }
+            }
+        } catch (_: SecurityException) {
+            ContainerAccess.DENIED
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to check the KeeShare container", e)
+            ContainerAccess.UNKNOWN
+        }
+    }
+
+    /**
+     * Technical description of a failure, without any content of the database.
+     * No [containerUri] if none is stored for this group and this database location.
+     */
+    private fun addToReport(
+        groupUuid: String,
+        containerUri: Uri?,
+        access: ContainerAccess?,
+        exception: Exception?
+    ) {
+        if (!BuildConfig.DEBUG)
+            return
+        report.apply {
+            appendLine("Group: $groupUuid")
+            appendLine("Container: ${containerUri ?: "no location stored for this database"}")
+            if (containerUri != null) {
+                val permission = context.contentResolver.persistedUriPermissions
+                    .find { it.uri == containerUri }
+                appendLine("Persisted permission: read=${permission?.isReadPermission == true}" +
+                        " write=${permission?.isWritePermission == true}")
+                appendLine("Document in provider: $access")
+                appendLine("Step: $currentStep")
+            }
+            exception?.let { appendLine(it.stackTraceToString()) }
+            appendLine()
         }
     }
 
@@ -167,21 +260,26 @@ class KeeShareSyncRunnable(
         val contentResolver = context.contentResolver
         for (attempt in 1..MAX_ATTEMPTS) {
             // 1. Read the container, empty or absent if new
+            currentStep = "read metadata, attempt $attempt"
             val containerMetadata = readMetadata(containerUri)
+            currentStep = "read container, attempt $attempt"
             val containerBytes = withTimeout(READ_TIMEOUT_SECONDS) {
                 contentResolver.getUriInputStream(containerUri)?.use { it.readBytes() }
                     ?: throw UnreachableContainerException(null)
             }
             // 2. Merge and build the new container content, in memory
+            currentStep = "merge and export, ${containerBytes.size} bytes read, attempt $attempt"
             val output = databaseLock.withLock {
                 mergeAndExport(group, reference, containerBytes, limits)
             } ?: return
             // Do not overwrite a container modified since it was read, merge it again
+            currentStep = "check container before writing, attempt $attempt"
             if (containerMetadata != null && containerMetadata != readMetadata(containerUri)) {
                 Log.i(TAG, "KeeShare container modified during the synchronization, attempt $attempt")
                 continue
             }
             val bytes = output.toByteArray()
+            currentStep = "write container, ${bytes.size} bytes, attempt $attempt"
             withTimeout(WRITE_TIMEOUT_SECONDS) {
                 contentResolver.getUriOutputStream(containerUri)?.use { outputStream ->
                     outputStream.write(bytes)
@@ -294,6 +392,17 @@ class KeeShareSyncRunnable(
             putBoolean(KEESHARE_DATABASE_SAVED_KEY, databaseSaved)
             putInt(KEESHARE_SYNCHRONIZED_KEY, synchronizedShares)
             putInt(KEESHARE_FAILED_KEY, failedShares)
+            putString(KEESHARE_FAILURE_MESSAGE_KEY, failureMessage)
+            putBoolean(KEESHARE_CONFIGURED_KEY, configureGroupId != null)
+            if (BuildConfig.DEBUG) {
+                // Error outside of the shares, the save of the database for example
+                if (!result.isSuccess) {
+                    report.appendLine("Synchronization or save of the database: ${result.message}")
+                    result.exception?.let { report.appendLine(it.stackTraceToString()) }
+                }
+                if (report.isNotEmpty())
+                    putString(KEESHARE_REPORT_KEY, report.toString())
+            }
         }
         super.onFinishRun()
     }
@@ -310,5 +419,8 @@ class KeeShareSyncRunnable(
         const val KEESHARE_DATABASE_SAVED_KEY = "KEESHARE_DATABASE_SAVED_KEY"
         const val KEESHARE_SYNCHRONIZED_KEY = "KEESHARE_SYNCHRONIZED_KEY"
         const val KEESHARE_FAILED_KEY = "KEESHARE_FAILED_KEY"
+        const val KEESHARE_FAILURE_MESSAGE_KEY = "KEESHARE_FAILURE_MESSAGE_KEY"
+        const val KEESHARE_CONFIGURED_KEY = "KEESHARE_CONFIGURED_KEY"
+        const val KEESHARE_REPORT_KEY = "KEESHARE_REPORT_KEY"
     }
 }

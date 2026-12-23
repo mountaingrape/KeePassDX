@@ -58,6 +58,7 @@ import com.kunzisoft.keepass.R
 import com.kunzisoft.keepass.activities.dialogs.GroupDialogFragment
 import com.kunzisoft.keepass.activities.dialogs.GroupEditDialogFragment
 import com.kunzisoft.keepass.activities.dialogs.KeeShareDialogFragment
+import com.kunzisoft.keepass.activities.dialogs.KeeShareReportDialogFragment
 import com.kunzisoft.keepass.database.action.KeeShareSyncRunnable
 import com.kunzisoft.keepass.activities.dialogs.MainCredentialDialogFragment
 import com.kunzisoft.keepass.activities.dialogs.SortDialogFragment
@@ -1091,19 +1092,44 @@ class GroupActivity : DatabaseLockActivity() {
         if (data?.getBoolean(KeeShareSyncRunnable.KEESHARE_DATABASE_MODIFIED_KEY) == true) {
             loadGroup()
         }
-        if (mKeeShareManualSync) {
+        // Always show the result of a synchronization requested by the user
+        val requestedByUser = mKeeShareManualSync
+                || data?.getBoolean(KeeShareSyncRunnable.KEESHARE_CONFIGURED_KEY) == true
+        showKeeShareReport(data?.getString(KeeShareSyncRunnable.KEESHARE_REPORT_KEY), requestedByUser)
+        if (requestedByUser) {
             mKeeShareManualSync = false
             if (result.isSuccess) {
                 val failed = data?.getInt(KeeShareSyncRunnable.KEESHARE_FAILED_KEY) ?: 0
                 val synchronized = data?.getInt(KeeShareSyncRunnable.KEESHARE_SYNCHRONIZED_KEY) ?: 0
                 val message = when {
-                    failed > 0 -> getString(R.string.keeshare_sync_failed, failed)
+                    failed > 0 -> getString(
+                        R.string.keeshare_sync_failed,
+                        failed,
+                        data?.getString(KeeShareSyncRunnable.KEESHARE_FAILURE_MESSAGE_KEY) ?: ""
+                    )
                     synchronized > 0 -> getString(R.string.keeshare_sync_success)
                     else -> getString(R.string.keeshare_sync_none)
                 }
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    /**
+     * TODO Remove after the KeeShare tests, the report only exists in the debug build.
+     * The same failure of successive automatic synchronizations is shown only once.
+     */
+    private fun showKeeShareReport(report: String?, requestedByUser: Boolean) {
+        if (report == null) {
+            lastKeeShareReport = null
+            return
+        }
+        if ((!requestedByUser && report == lastKeeShareReport)
+            || supportFragmentManager.isStateSaved)
+            return
+        lastKeeShareReport = report
+        KeeShareReportDialogFragment.getInstance(report)
+            .show(supportFragmentManager, KeeShareReportDialogFragment.TAG)
     }
 
     private fun prepareDatabaseNavMenu() {
@@ -1328,6 +1354,7 @@ class GroupActivity : DatabaseLockActivity() {
         // Automatic KeeShare synchronization when the screen is shown again
         private const val KEESHARE_RESUME_SYNC_INTERVAL = 60_000L
         private var lastKeeShareResumeSync = 0L
+        private var lastKeeShareReport: String? = null
 
         private const val GROUP_FRAGMENT_TAG = "GROUP_FRAGMENT_TAG"
         private const val SEARCH_FRAGMENT_TAGE = "SEARCH_FRAGMENT_TAGE"
