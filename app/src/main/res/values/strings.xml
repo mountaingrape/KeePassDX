@@ -849,6 +849,7 @@
     <string name="keeshare_error_missing">The container file was replaced or deleted, choose it again</string>
     <string name="keeshare_error_permission">Access to the container file denied, choose it again</string>
     <string name="keeshare_error_timeout">No answer from the storage of the container file</string>
+    <string name="keeshare_error_old_davx5">DAVx5 is too old and can overwrite the changes of the other devices. Update it, then choose the container file again</string>
     <string name="keeshare_sync_success">Shares synchronized</string>
     <string name="keeshare_sync_failed">%1$d share(s) not synchronized: %2$s</string>
     <string name="keeshare_sync_none">No share configured on this device</string>

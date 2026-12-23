@@ -186,6 +186,8 @@ class KeeShareSyncRunnable(
         cause: Throwable?
     ): KeeShareSettings.Status {
         val (state, message) = when {
+            exception is OldDavx5Exception ->
+                KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_old_davx5)
             exception is InvalidCredentialsDatabaseException ->
                 KeeShareSettings.State.ERROR to context.getString(R.string.keeshare_error_password)
             exception is CorruptedDatabaseException ->
@@ -303,6 +305,8 @@ class KeeShareSyncRunnable(
         containerUri: Uri,
         limits: com.kunzisoft.keepass.database.crypto.kdf.Limits
     ) {
+        if (containerUri.authority == OLD_DAVX5_AUTHORITY)
+            throw OldDavx5Exception()
         val contentResolver = context.contentResolver
         // Last content sent, if the container only received a part of it
         var incompleteWrite: ByteArray? = null
@@ -529,6 +533,8 @@ class KeeShareSyncRunnable(
         }
     }
 
+    private class OldDavx5Exception : Exception()
+
     private class UnreachableContainerException(cause: Throwable?) : Exception(cause) {
         // Do not wait again for a provider that does not answer or a missing document
         val isTemporary: Boolean
@@ -576,6 +582,9 @@ class KeeShareSyncRunnable(
         private val TAG = KeeShareSyncRunnable::class.java.name
         private val LOCK = Any()
         private val EXECUTOR: ExecutorService = Executors.newCachedThreadPool()
+        // DAVx5 before 4.4.5 can return the old content of a file modified by another device,
+        // whose changes would be overwritten. The recent versions have another authority.
+        private const val OLD_DAVX5_AUTHORITY = "at.bitfire.davdroid.webdav"
         private const val MAX_ATTEMPTS = 3
         private const val READ_TIMEOUT_SECONDS = 30L
         private const val WRITE_TIMEOUT_SECONDS = 60L
