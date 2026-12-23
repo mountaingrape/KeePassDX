@@ -1080,7 +1080,7 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
             UpdateGroupRunnable(
                 context = this,
                 database = database,
-                newGroup = newGroup,
+                newGroupInfo = newGroup,
                 save = !database.isReadOnly && saveDatabase,
                 afterActionNodesFinish = AfterActionNodesRunnable()
             ) { hardwareKey, seed ->

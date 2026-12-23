@@ -21,6 +21,7 @@ package com.kunzisoft.keepass.database.action.node
 
 import android.content.Context
 import com.kunzisoft.keepass.database.ContextualDatabase
+import com.kunzisoft.keepass.database.element.CustomData
 import com.kunzisoft.keepass.database.element.Group
 import com.kunzisoft.keepass.hardware.HardwareKey
 import com.kunzisoft.keepass.model.GroupInfo
@@ -28,7 +29,7 @@ import com.kunzisoft.keepass.model.GroupInfo
 class UpdateGroupRunnable(
     context: Context,
     database: ContextualDatabase,
-    newGroup: GroupInfo,
+    private val newGroupInfo: GroupInfo,
     save: Boolean,
     afterActionNodesFinish: AfterActionNodesFinish?,
     challengeResponseRetriever: (HardwareKey, ByteArray?) -> ByteArray
@@ -43,14 +44,17 @@ class UpdateGroupRunnable(
     private var mOldGroup: Group? = null
     private var mNewGroup: Group? = null
 
-    init {
-        database.getGroupById(newGroup.nodeId)?.let { oldGroup ->
-            mOldGroup = oldGroup
-            mNewGroup = database.updateGroup(Group(oldGroup), newGroup)
-        }
-    }
-
     override fun nodeAction() {
+        // Copy the group here, not at the creation of the action,
+        // a previous action still running can modify it
+        database.getGroupById(newGroupInfo.nodeId)?.let { oldGroup ->
+            mOldGroup = oldGroup
+            mNewGroup = database.updateGroup(Group(oldGroup), newGroupInfo).apply {
+                // Custom data are not edited with the group info, keep the current ones:
+                // the KeeShare reference can be configured while the group is in edition
+                customData = CustomData(oldGroup.customData)
+            }
+        }
         mOldGroup?.let { oldGroup ->
             mNewGroup?.let { newGroup ->
                 if (oldGroup.nodeId == newGroup.nodeId) {
