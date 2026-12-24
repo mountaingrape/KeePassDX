@@ -43,43 +43,44 @@
         android:orientation="vertical"
         android:visibility="gone">
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/KeepassDXStyle.TextInputLayout.ExposedMenu"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:hint="@string/type">
+
+                <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                    android:id="@+id/keeshare_type"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="none"
+                    android:saveEnabled="false" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/keeshare_help_button"
+                style="@style/KeepassDXStyle.ImageButton.Simple"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginTop="12dp"
+                android:contentDescription="@string/content_description_keeshare_information"
+                android:src="@drawable/ic_help_white_24dp" />
+        </LinearLayout>
+
         <TextView
-            android:id="@+id/keeshare_description"
+            android:id="@+id/keeshare_help"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
             android:layout_marginBottom="8dp"
-            android:text="@string/keeshare_description" />
-
-        <RadioGroup
-            android:id="@+id/keeshare_type"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <com.google.android.material.radiobutton.MaterialRadioButton
-                android:id="@+id/keeshare_type_inactive"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/keeshare_type_inactive" />
-
-            <com.google.android.material.radiobutton.MaterialRadioButton
-                android:id="@+id/keeshare_type_synchronize"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/keeshare_type_synchronize" />
-
-            <com.google.android.material.radiobutton.MaterialRadioButton
-                android:id="@+id/keeshare_type_import"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/keeshare_type_import" />
-
-            <com.google.android.material.radiobutton.MaterialRadioButton
-                android:id="@+id/keeshare_type_export"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/keeshare_type_export" />
-        </RadioGroup>
+            android:text="@string/keeshare_help"
+            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/keeshare_settings"
@@ -104,7 +105,7 @@
                         android:id="@+id/keeshare_password"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:hint="@string/keeshare_password"
+                        android:hint="@string/password"
                         android:importantForAutofill="no"
                         android:inputType="textPassword"
                         android:maxLines="1" />
@@ -127,46 +128,40 @@
                 android:minHeight="48dp"
                 android:text="@string/keeshare_keep_groups" />
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/keeshare_container"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/keeshare_container_name"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/keeshare_container_none" />
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="end"
                 android:orientation="horizontal">
 
-                <Button
+                <!-- The helper text is the state of the last synchronization -->
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/keeshare_container"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/keeshare_container_name"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="middle"
+                        android:focusable="false"
+                        android:hint="@string/path"
+                        android:importantForAutofill="no"
+                        android:inputType="none"
+                        android:saveEnabled="false"
+                        android:singleLine="true" />
+                </com.google.android.material.textfield.TextInputLayout>
+
+                <androidx.appcompat.widget.AppCompatImageButton
                     android:id="@+id/keeshare_container_create"
-                    style="?attr/borderlessButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/keeshare_container_create" />
-
-                <Button
-                    android:id="@+id/keeshare_container_choose"
-                    style="?attr/borderlessButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/keeshare_container_choose" />
+                    style="@style/KeepassDXStyle.ImageButton.Simple"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="12dp"
+                    android:contentDescription="@string/keeshare_container_create"
+                    android:src="@drawable/ic_add_white_24dp" />
             </LinearLayout>
-
-            <TextView
-                android:id="@+id/keeshare_status"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="8dp"
-                android:textAppearance="?android:attr/textAppearanceSmall" />
         </LinearLayout>
     </LinearLayout>
 </merge>

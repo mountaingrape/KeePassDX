@@ -27,12 +27,14 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kunzisoft.keepass.R
 import com.kunzisoft.keepass.adapters.TagsAdapter
 import com.kunzisoft.keepass.database.ContextualDatabase
 import com.kunzisoft.keepass.database.element.icon.IconImage
+import com.kunzisoft.keepass.keeshare.KeeShareSettings
 import com.kunzisoft.keepass.model.GroupInfo
 import com.kunzisoft.keepass.settings.PreferencesUtil
 import com.kunzisoft.keepass.utils.TimeUtil.getDateTimeString
@@ -58,6 +60,11 @@ class GroupDialogFragment : DatabaseDialogFragment() {
     private lateinit var searchableView: TextView
     private lateinit var autoTypeLabelView: TextView
     private lateinit var autoTypeView: TextView
+    private lateinit var keeShareContainerView: ViewGroup
+    private lateinit var keeShareTypeView: TextView
+    private lateinit var keeSharePathView: TextView
+    private lateinit var keeShareStatusView: TextView
+    private lateinit var keeShareKeepGroupsView: TextView
     private lateinit var uuidContainerView: ViewGroup
     private lateinit var uuidReferenceView: TextView
 
@@ -86,6 +93,29 @@ class GroupDialogFragment : DatabaseDialogFragment() {
             autoTypeView.visibility = View.GONE
         }
          */
+
+        showKeeShare(database)
+    }
+
+    private fun showKeeShare(database: ContextualDatabase) {
+        val reference = if (PreferencesUtil.isKeeShareEnabled(requireContext()))
+            database.getGroupById(mGroupInfo.nodeId)?.let { database.getKeeShareReference(it) } else null
+        keeShareContainerView.isVisible = reference != null
+        if (reference == null)
+            return
+        val groupUuid = mGroupInfo.nodeId.toString()
+        val containerUri = KeeShareSettings.getContainerUri(requireContext(), database.fileUri, groupUuid)
+        keeShareTypeView.setText(KeeShareSettings.TYPE_NAMES[reference.type])
+        keeSharePathView.text = KeeShareSettings.getContainerName(requireContext(), containerUri)
+            ?: getString(
+                if (containerUri == null) R.string.keeshare_container_none else R.string.keeshare_error_missing
+            )
+        keeShareStatusView.isVisible = containerUri != null && reference.isActive
+        keeShareStatusView.text = KeeShareSettings.getStatusText(
+            requireContext(),
+            KeeShareSettings.getStatus(requireContext(), database.fileUri, groupUuid)
+        )
+        keeShareKeepGroupsView.text = stringFromInheritableBoolean(reference.keepGroups)
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -103,6 +133,11 @@ class GroupDialogFragment : DatabaseDialogFragment() {
             searchableView = root.findViewById(R.id.group_searchable)
             autoTypeLabelView = root.findViewById(R.id.group_auto_type_label)
             autoTypeView = root.findViewById(R.id.group_auto_type)
+            keeShareContainerView = root.findViewById(R.id.group_keeshare_container)
+            keeShareTypeView = root.findViewById(R.id.group_keeshare_type)
+            keeSharePathView = root.findViewById(R.id.group_keeshare_path)
+            keeShareStatusView = root.findViewById(R.id.group_keeshare_status)
+            keeShareKeepGroupsView = root.findViewById(R.id.group_keeshare_keep_groups)
             uuidContainerView = root.findViewById(R.id.group_UUID_container)
             uuidReferenceView = root.findViewById(R.id.group_UUID_reference)
 

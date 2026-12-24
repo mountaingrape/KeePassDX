@@ -21,8 +21,12 @@ package com.kunzisoft.keepass.keeshare
 
 import android.content.Context
 import android.net.Uri
+import android.text.format.DateUtils
+import androidx.annotation.StringRes
 import androidx.core.content.edit
 import androidx.core.net.toUri
+import com.kunzisoft.keepass.R
+import com.kunzisoft.keepass.utils.UriUtil.getDocumentFile
 import java.security.MessageDigest
 
 /**
@@ -45,6 +49,17 @@ object KeeShareSettings {
         val time: Long,
         val state: State,
         val message: String?
+    )
+
+    /**
+     * Names of the types of a reference, the index is the value of the type
+     */
+    @StringRes
+    val TYPE_NAMES = intArrayOf(
+        R.string.keeshare_type_inactive,
+        R.string.keeshare_type_import,
+        R.string.keeshare_type_export,
+        R.string.keeshare_type_synchronize
     )
 
     private fun preferences(context: Context) =
@@ -77,6 +92,17 @@ object KeeShareSettings {
     }
 
     /**
+     * File name of the container, null if it does not exist anymore
+     */
+    fun getContainerName(context: Context, containerUri: Uri?): String? {
+        return try {
+            containerUri?.getDocumentFile(context)?.name
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * All the container locations, their permission must be kept
      */
     fun getAllContainerUris(context: Context): List<Uri> {
@@ -97,6 +123,19 @@ object KeeShareSettings {
             )
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun getStatusText(context: Context, status: Status?): String {
+        if (status == null)
+            return context.getString(R.string.keeshare_status_never)
+        val time = DateUtils.getRelativeTimeSpanString(status.time).toString()
+        return when (status.state) {
+            State.SUCCESS -> context.getString(R.string.keeshare_status_success, time)
+            State.OFFLINE -> context.getString(R.string.keeshare_status_offline, time) +
+                    (status.message?.let { "\n$it" } ?: "")
+            State.ERROR -> context.getString(R.string.keeshare_status_error, status.message ?: "") + " ($time)"
+            State.NOT_CONFIGURED -> context.getString(R.string.keeshare_container_none)
         }
     }
 

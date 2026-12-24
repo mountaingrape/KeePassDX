@@ -101,11 +101,12 @@ clic destro → **Run 'KeeShareTest'**. Per tutti i test del database:
    partenza.
 2. Tieni premuto il gruppo da condividere e tocca **⋮ → Modifica**.
 3. In fondo al dialogo tocca **Condividi con KeeShare** per aprire le opzioni:
-   - modalità: *Sincronizza* (in entrambi i sensi), *Importa* o *Esporta*;
-   - password del contenitore (la stessa impostata in KeePassXC);
-   - *Condividi i sottogruppi* se vuoi condividere anche i sottogruppi;
-   - **Scegli** un contenitore esistente (per esempio dalla cartella WebDAV in
-     DAVx5) oppure **Crea** un file nuovo.
+   - *Tipo*: *Sincronizza* (in entrambi i sensi), *Importa* o *Esporta*; il
+     pulsante **?** spiega le opzioni;
+   - *Password* del file di condivisione (la stessa impostata in KeePassXC);
+   - *Mantieni struttura gruppo* se vuoi condividere anche i sottogruppi;
+   - *Percorso*: tocca il campo per scegliere un file esistente (per esempio
+     dalla cartella WebDAV in DAVx5) oppure **+** per crearne uno nuovo.
 
    **OK** salva insieme il gruppo e la condivisione, **Annulla** scarta entrambi.
 4. La sincronizzazione parte da sola all'apertura del database, dopo ogni

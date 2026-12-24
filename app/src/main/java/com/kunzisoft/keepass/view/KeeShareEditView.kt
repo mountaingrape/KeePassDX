@@ -24,24 +24,21 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.os.Parcelable
-import android.text.format.DateUtils
 import android.util.AttributeSet
 import android.view.View
 import android.widget.CompoundButton
 import android.widget.LinearLayout
-import android.widget.RadioGroup
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.core.os.BundleCompat
 import androidx.core.os.bundleOf
 import androidx.core.view.isVisible
 import androidx.core.widget.TextViewCompat
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputLayout
 import com.kunzisoft.keepass.R
 import com.kunzisoft.keepass.database.keeshare.KeeShareReference
 import com.kunzisoft.keepass.keeshare.KeeShareSettings
-import com.kunzisoft.keepass.utils.UriUtil.getDocumentFile
 import java.util.UUID
 
 /**
@@ -56,24 +53,33 @@ class KeeShareEditView @JvmOverloads constructor(
 
     private val headerView: TextView
     private val panelView: View
-    private val typeView: RadioGroup
+    private val typeView: MaterialAutoCompleteTextView
+    private val helpView: View
     private val settingsView: View
     private val passwordContainerView: TextInputLayout
     private val passwordView: TextView
     private val keepGroupsView: CompoundButton
+    private val containerView: TextInputLayout
     private val containerNameView: TextView
-    private val statusView: TextView
 
     // Saved values, to only validate and save a modification
     private var mReference: KeeShareReference? = null
     private var mSavedContainerUri: Uri? = null
+    private var mStatusText: String? = null
     private var mInitialized = false
     private var mRestored = false
+
+    private var type: Int = KeeShareReference.INACTIVE
+        set(value) {
+            field = value
+            typeView.setText(context.getString(KeeShareSettings.TYPE_NAMES[value]), false)
+            settingsView.isVisible = value != KeeShareReference.INACTIVE
+        }
 
     var containerUri: Uri? = null
         set(value) {
             field = value
-            updateContainerName()
+            updateContainer()
         }
 
     var onGeneratePasswordClickListener: (() -> Unit)? = null
@@ -86,27 +92,32 @@ class KeeShareEditView @JvmOverloads constructor(
         headerView = findViewById(R.id.keeshare_header)
         panelView = findViewById(R.id.keeshare_panel)
         typeView = findViewById(R.id.keeshare_type)
+        helpView = findViewById(R.id.keeshare_help)
         settingsView = findViewById(R.id.keeshare_settings)
         passwordContainerView = findViewById(R.id.keeshare_password_container)
         passwordView = findViewById(R.id.keeshare_password)
         keepGroupsView = findViewById(R.id.keeshare_keep_groups)
+        containerView = findViewById(R.id.keeshare_container)
         containerNameView = findViewById(R.id.keeshare_container_name)
-        statusView = findViewById(R.id.keeshare_status)
 
         headerView.setOnClickListener {
             setExpanded(!panelView.isVisible)
             if (panelView.isVisible)
                 scrollToPanel()
         }
-        typeView.setOnCheckedChangeListener { _, checkedId ->
-            settingsView.isVisible = checkedId != R.id.keeshare_type_inactive
-            if (settingsView.isShown)
+        typeView.setSimpleItems(KeeShareSettings.TYPE_NAMES.map { context.getString(it) }.toTypedArray())
+        typeView.setOnItemClickListener { _, _, position, _ ->
+            type = position
+            if (settingsView.isVisible)
                 scrollToPanel()
+        }
+        findViewById<View>(R.id.keeshare_help_button).setOnClickListener {
+            helpView.isVisible = !helpView.isVisible
         }
         findViewById<View>(R.id.keeshare_password_generate).setOnClickListener {
             onGeneratePasswordClickListener?.invoke()
         }
-        findViewById<View>(R.id.keeshare_container_choose).setOnClickListener {
+        containerNameView.setOnClickListener {
             onChooseContainerClickListener?.invoke()
         }
         findViewById<View>(R.id.keeshare_container_create).setOnClickListener {
@@ -127,18 +138,12 @@ class KeeShareEditView @JvmOverloads constructor(
         mInitialized = true
         mReference = reference
         mSavedContainerUri = savedContainerUri
-        statusView.text = statusText(status)
-        if (mRestored)
+        mStatusText = KeeShareSettings.getStatusText(context, status)
+        if (mRestored) {
+            updateContainer()
             return
-        typeView.check(
-            when {
-                reference == null -> R.id.keeshare_type_inactive
-                reference.isSynchronizing -> R.id.keeshare_type_synchronize
-                reference.isImporting -> R.id.keeshare_type_import
-                reference.isExporting -> R.id.keeshare_type_export
-                else -> R.id.keeshare_type_inactive
-            }
-        )
+        }
+        type = reference?.type ?: KeeShareReference.INACTIVE
         passwordView.text = reference?.password ?: ""
         keepGroupsView.isChecked = reference?.keepGroups ?: true
         containerUri = savedContainerUri
@@ -154,19 +159,13 @@ class KeeShareEditView @JvmOverloads constructor(
      */
     fun getModifiedReference(): KeeShareReference? {
         val currentReference = mReference
-        val type = when (typeView.checkedRadioButtonId) {
-            R.id.keeshare_type_synchronize -> KeeShareReference.SYNCHRONIZE
-            R.id.keeshare_type_import -> KeeShareReference.IMPORT_FROM
-            R.id.keeshare_type_export -> KeeShareReference.EXPORT_TO
-            else -> KeeShareReference.INACTIVE
-        }
         if (!mInitialized || (currentReference == null && type == KeeShareReference.INACTIVE))
             return null
         // Keep the UUID and the path written by KeePassXC
         val reference = KeeShareReference(
             type = type,
             uuid = currentReference?.uuid ?: UUID.randomUUID(),
-            path = currentReference?.path ?: containerName() ?: "",
+            path = currentReference?.path ?: containerNameView.text.toString(),
             password = passwordView.text.toString(),
             keepGroups = keepGroupsView.isChecked
         )
@@ -180,17 +179,17 @@ class KeeShareEditView @JvmOverloads constructor(
     fun isValid(): Boolean {
         passwordContainerView.error = null
         val reference = getModifiedReference()
-        val error = when {
-            reference == null || !reference.isActive -> return true
-            containerUri == null -> R.string.keeshare_container_required
-            reference.password.isEmpty() -> R.string.keeshare_password_required
+        if (reference == null || !reference.isActive)
+            return true
+        when {
+            reference.password.isEmpty() ->
+                passwordContainerView.error = context.getString(R.string.keeshare_password_required)
+            containerUri == null ->
+                containerView.error = context.getString(R.string.keeshare_container_required)
             else -> return true
         }
         setExpanded(true)
-        if (error == R.string.keeshare_password_required)
-            passwordContainerView.error = context.getString(error)
-        else
-            Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+        scrollToPanel()
         return false
     }
 
@@ -212,33 +211,18 @@ class KeeShareEditView @JvmOverloads constructor(
         post { requestRectangleOnScreen(Rect(0, 0, width, height)) }
     }
 
-    private fun containerName(): String? {
-        return try {
-            containerUri?.getDocumentFile(context)?.name
-        } catch (_: Exception) {
-            null
+    private fun updateContainer() {
+        val name = KeeShareSettings.getContainerName(context, containerUri)
+        containerNameView.setText(name)
+        // The status is the one of the saved container
+        containerView.helperText = when (containerUri) {
+            null -> context.getString(R.string.keeshare_container_none)
+            mSavedContainerUri -> mStatusText
+            else -> null
         }
-    }
-
-    private fun updateContainerName() {
-        containerNameView.text = containerName() ?: context.getString(
-            if (containerUri == null) R.string.keeshare_container_none else R.string.keeshare_error_missing
-        )
-    }
-
-    private fun statusText(status: KeeShareSettings.Status?): String {
-        if (status == null)
-            return context.getString(R.string.keeshare_status_never)
-        val time = DateUtils.getRelativeTimeSpanString(status.time).toString()
-        return when (status.state) {
-            KeeShareSettings.State.SUCCESS -> context.getString(R.string.keeshare_status_success, time)
-            KeeShareSettings.State.OFFLINE ->
-                context.getString(R.string.keeshare_status_offline, time) +
-                        (status.message?.let { "\n$it" } ?: "")
-            KeeShareSettings.State.ERROR ->
-                context.getString(R.string.keeshare_status_error, status.message ?: "") + " ($time)"
-            KeeShareSettings.State.NOT_CONFIGURED -> context.getString(R.string.keeshare_status_not_configured)
-        }
+        // After the helper text, which replaces the error
+        containerView.error = if (containerUri != null && name == null)
+            context.getString(R.string.keeshare_error_missing) else null
     }
 
     override fun onSaveInstanceState(): Parcelable {
@@ -246,6 +230,8 @@ class KeeShareEditView @JvmOverloads constructor(
             KEY_SUPER_STATE to super.onSaveInstanceState(),
             KEY_INITIALIZED to (mInitialized || mRestored),
             KEY_EXPANDED to panelView.isVisible,
+            KEY_HELP to helpView.isVisible,
+            KEY_TYPE to type,
             KEY_CONTAINER_URI to containerUri
         )
     }
@@ -257,6 +243,8 @@ class KeeShareEditView @JvmOverloads constructor(
         )
         mRestored = bundle.getBoolean(KEY_INITIALIZED)
         setExpanded(bundle.getBoolean(KEY_EXPANDED))
+        helpView.isVisible = bundle.getBoolean(KEY_HELP)
+        type = bundle.getInt(KEY_TYPE)
         containerUri = BundleCompat.getParcelable(bundle, KEY_CONTAINER_URI, Uri::class.java)
     }
 
@@ -264,6 +252,8 @@ class KeeShareEditView @JvmOverloads constructor(
         private const val KEY_SUPER_STATE = "KEY_SUPER_STATE"
         private const val KEY_INITIALIZED = "KEY_INITIALIZED"
         private const val KEY_EXPANDED = "KEY_EXPANDED"
+        private const val KEY_HELP = "KEY_HELP"
+        private const val KEY_TYPE = "KEY_TYPE"
         private const val KEY_CONTAINER_URI = "KEY_CONTAINER_URI"
     }
 }

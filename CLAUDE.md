@@ -101,18 +101,24 @@ App layer (`app/`):
 - `GroupActivity`: drawer item "Synchronize KeeShare", sync on resume throttled
   to 60 s and not started while a group is edited. The edit dialog of an existing
   group (`GroupEditDialogFragment`) has a collapsed panel, `KeeShareEditView` (type,
-  password, keep groups, container chosen or created with SAF). A single OK saves the
-  group and the share, only validated and saved if modified; Cancel discards both.
+  password, keep groups, container chosen or created with SAF, help shown by the "?"
+  button). A single OK saves the group and the share, only validated and saved if
+  modified; Cancel discards both.
+- `GroupDialogFragment` shows the share read-only, without its password.
+- `SortedGroupInfo.isShared` (active reference) shows a badge on the icon of the group
+  in the list and in the breadcrumb.
+- The interface uses the words of KeePassXC: Type, Path, Password, Keep group structure,
+  and "share file" for the container.
 - `PreferencesUtil.isKeeShareEnabled`: app setting "KeeShare", disabled by default. When
-  disabled no synchronization starts and the drawer item and the panel are hidden; the
-  references and the containers already configured are kept.
+  disabled no synchronization starts and the drawer item, the panel, the badges and the
+  read-only information are hidden; the references and the containers already configured are kept.
 - `UpdateGroupRunnable` keeps the current custom data of the group: the group
   info of the edit dialog can hold an older KeeShare reference.
 - `utils/UriUtil` keeps the persisted permissions of container URIs.
 
 ## Status and known limits
 
-- Unit tests pass (11 in `database/src/test/.../keeshare/KeeShareTest.kt`).
+- Unit tests pass (12 in `database/src/test/.../keeshare/KeeShareTest.kt`).
 - Tested on 2026-12-23 in an emulator (Android 16, API 36), with the container
   on a WebDAV server reached through DAVx5 4.5.24.1, against the KeePassXC 2.8.0
   and 2.7.10 GUIs. Not yet tested on a physical device.
