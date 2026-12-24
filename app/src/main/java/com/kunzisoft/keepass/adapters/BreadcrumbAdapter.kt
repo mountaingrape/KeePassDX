@@ -27,6 +27,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kunzisoft.keepass.R
@@ -54,6 +55,7 @@ class BreadcrumbAdapter(val context: Context)
     private var mShowNumberEntries = false
     private var mShowTags = false
     private var mShowUUID = false
+    private var mShowKeeShare = false
     private var mRecursiveNumberOfEntries = false
     private var mIconColor: Int = 0
 
@@ -61,6 +63,7 @@ class BreadcrumbAdapter(val context: Context)
         mShowNumberEntries = PreferencesUtil.showNumberEntries(context)
         mShowTags = PreferencesUtil.showTags(context)
         mShowUUID = PreferencesUtil.showUUID(context)
+        mShowKeeShare = PreferencesUtil.isKeeShareEnabled(context)
         mRecursiveNumberOfEntries = PreferencesUtil.recursiveNumberEntries(context)
 
         // Retrieve the color to tint the icon
@@ -119,6 +122,8 @@ class BreadcrumbAdapter(val context: Context)
             )
         }
 
+        holder.keeShareBadgeView.isVisible = mShowKeeShare && node.isShared
+
         holder.groupNumbersView?.apply {
             if (mShowNumberEntries) {
                 text = node.numberOfChildEntries.toString()
@@ -170,6 +175,7 @@ class BreadcrumbAdapter(val context: Context)
 
     class BreadcrumbGroupViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         var groupIconView: ImageView? = itemView.findViewById(R.id.group_icon)
+        var keeShareBadgeView: View = itemView.findViewById(R.id.group_keeshare_badge)
         var groupNumbersView: TextView? = itemView.findViewById(R.id.group_numbers)
         var groupNameView: TextView = itemView.findViewById(R.id.group_name)
         var groupMetaView: TextView? = itemView.findViewById(R.id.group_meta)

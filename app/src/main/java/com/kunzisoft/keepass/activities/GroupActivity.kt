@@ -1087,12 +1087,13 @@ class GroupActivity : DatabaseLockActivity() {
     override fun onKeeShareSynchronized(result: ActionRunnable.Result) {
         super.onKeeShareSynchronized(result)
         val data = result.data
-        if (data?.getBoolean(KeeShareSyncRunnable.KEESHARE_DATABASE_MODIFIED_KEY) == true) {
+        val configured = data?.getBoolean(KeeShareSyncRunnable.KEESHARE_CONFIGURED_KEY) == true
+        // A configuration changes the badge of the group
+        if (configured || data?.getBoolean(KeeShareSyncRunnable.KEESHARE_DATABASE_MODIFIED_KEY) == true) {
             loadGroup()
         }
         // Always show the result of a synchronization requested by the user
-        val requestedByUser = mKeeShareManualSync
-                || data?.getBoolean(KeeShareSyncRunnable.KEESHARE_CONFIGURED_KEY) == true
+        val requestedByUser = mKeeShareManualSync || configured
         showKeeShareReport(data?.getString(KeeShareSyncRunnable.KEESHARE_REPORT_KEY), requestedByUser)
         if (requestedByUser) {
             mKeeShareManualSync = false

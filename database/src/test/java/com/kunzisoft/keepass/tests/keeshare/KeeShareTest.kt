@@ -26,10 +26,13 @@ import com.kunzisoft.keepass.database.element.DateInstant
 import com.kunzisoft.keepass.database.element.Entry
 import com.kunzisoft.keepass.database.element.Group
 import com.kunzisoft.keepass.database.element.MasterCredential
+import com.kunzisoft.keepass.database.element.node.EmptyNodeFilter
 import com.kunzisoft.keepass.database.exception.CorruptedDatabaseException
 import com.kunzisoft.keepass.database.exception.InvalidCredentialsDatabaseException
 import com.kunzisoft.keepass.database.keeshare.KeeShareContainer
 import com.kunzisoft.keepass.database.keeshare.KeeShareReference
+import com.kunzisoft.keepass.model.DatabaseInfo
+import com.kunzisoft.keepass.model.SortedGroupInfo
 import org.joda.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -364,6 +367,26 @@ class KeeShareTest {
         assertFalse(KeeShareContainer.isIncompleteCopy(byteArrayOf(1, 2, 3), expected))
         assertFalse(KeeShareContainer.isIncompleteCopy(byteArrayOf(1, 4), expected))
         assertFalse(KeeShareContainer.isIncompleteCopy(byteArrayOf(1, 2, 3, 4), expected))
+    }
+
+    @Test
+    fun onlyAGroupWithAnActiveReferenceIsShown() {
+        val database = DatabaseInfo()
+        database.createData("Phone", "Root", null)
+        val root = database.rootGroup!!
+        fun addGroup(name: String, reference: KeeShareReference?) {
+            val group = database.createGroup()!!.apply { title = name }
+            database.addGroupTo(group, root)
+            reference?.writeTo(group.customData)
+        }
+        addGroup("Shared", synchronizeReference())
+        addGroup("Inactive", KeeShareReference(type = KeeShareReference.INACTIVE, path = "share.kdbx"))
+        addGroup("Personal", null)
+
+        val shared = database.getSortedChildrenOf(root.nodeId, false, EmptyNodeFilter())
+            .filterIsInstance<SortedGroupInfo>()
+            .associate { it.title to it.isShared }
+        assertEquals(mapOf("Shared" to true, "Inactive" to false, "Personal" to false), shared)
     }
 
     @Test

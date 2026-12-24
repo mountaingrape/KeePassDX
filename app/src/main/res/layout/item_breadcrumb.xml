@@ -34,18 +34,28 @@
         android:gravity="center"
         android:layout_gravity="center"
         android:baselineAligned="false">
-        <androidx.appcompat.widget.AppCompatImageView
-            android:id="@+id/group_icon"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
+        <FrameLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
             android:layout_marginLeft="6dp"
             android:layout_marginEnd="6dp"
             android:layout_marginRight="6dp"
-            android:layout_gravity="center_vertical"
-            android:contentDescription="@string/hint_icon_name"
-            app:tint="?attr/colorOnSurface"
-            android:scaleType="fitXY" />
+            android:layout_gravity="center_vertical">
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/group_icon"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:contentDescription="@string/hint_icon_name"
+                app:tint="?attr/colorOnSurface"
+                android:scaleType="fitXY" />
+            <androidx.appcompat.widget.AppCompatImageView
+                android:id="@+id/group_keeshare_badge"
+                style="@style/KeepassDXStyle.KeeShareBadge"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:layout_gravity="bottom|end" />
+        </FrameLayout>
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

@@ -282,6 +282,13 @@ open class DatabaseInfo: Database() {
     }
 
     /**
+     * Check if a group has an active KeeShare reference.
+     */
+    fun isGroupShared(group: Group): Boolean {
+        return getKeeShareReference(group)?.isActive == true
+    }
+
+    /**
      * Check if an entry is referenced as special entry.
      */
     fun isEntryReferenced(entry: Entry): Boolean {
@@ -310,7 +317,8 @@ open class DatabaseInfo: Database() {
                     ),
                    indexInParent = it.indexInParent(),
                    path = it.getPathString(),
-                   isReferenced = isGroupReferenced(it)
+                   isReferenced = isGroupReferenced(it),
+                   isShared = isGroupShared(it)
                 )
             )
             while (currentNode.containsParent()) {
@@ -325,7 +333,8 @@ open class DatabaseInfo: Database() {
                             ),
                             indexInParent = currentNode.indexInParent(),
                             path = currentNode.getPathString(),
-                            isReferenced = isGroupReferenced(currentNode)
+                            isReferenced = isGroupReferenced(currentNode),
+                            isShared = isGroupShared(currentNode)
                         )
                     )
                 }
@@ -357,7 +366,8 @@ open class DatabaseInfo: Database() {
                         ),
                         // No path here | path = it.getPathString(),
                         indexInParent = it.indexInParent(),
-                        isReferenced = isGroupReferenced(it)
+                        isReferenced = isGroupReferenced(it),
+                        isShared = isGroupShared(it)
                     )
                     is Entry -> SortedEntryInfo(
                         entryToCopy = getEntryInfoFrom(it),

@@ -51,23 +51,32 @@ class SortedGroupInfo : GroupInfo, SortedNodeInfo {
     override var isReferenced: Boolean = false
 
     /**
+     * True if the group has an active KeeShare reference.
+     */
+    var isShared: Boolean = false
+        private set
+
+    /**
      * Primary constructor.
      * @param groupToCopy The [GroupInfo] to copy.
      * @param numberChildrenEntries The number of child entries.
      * @param indexInParent The position of the group in its parent.
      * @param path The path of the group.
+     * @param isShared True if the group is shared with KeeShare.
      */
     constructor(
         groupToCopy: GroupInfo,
         numberChildrenEntries: Int = 0,
         indexInParent: Int = -1,
         path: String? = null,
-        isReferenced: Boolean = false
+        isReferenced: Boolean = false,
+        isShared: Boolean = false
     ): super(groupToCopy) {
         this.numberOfChildEntries = numberChildrenEntries
         this.indexInParent = indexInParent
         this.path = path
         this.isReferenced = isReferenced
+        this.isShared = isShared
     }
 
     /**
@@ -79,6 +88,7 @@ class SortedGroupInfo : GroupInfo, SortedNodeInfo {
         indexInParent = parcel.readInt()
         path = parcel.readString()
         isReferenced = parcel.readBooleanCompat()
+        isShared = parcel.readBooleanCompat()
     }
 
     override fun writeToParcel(parcel: Parcel, flags: Int) {
@@ -87,6 +97,7 @@ class SortedGroupInfo : GroupInfo, SortedNodeInfo {
         parcel.writeInt(indexInParent)
         parcel.writeString(path)
         parcel.writeBooleanCompat(isReferenced)
+        parcel.writeBooleanCompat(isShared)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -98,6 +109,7 @@ class SortedGroupInfo : GroupInfo, SortedNodeInfo {
         if (indexInParent != other.indexInParent) return false
         if (path != other.path) return false
         if (isReferenced != other.isReferenced) return false
+        if (isShared != other.isShared) return false
 
         return true
     }
@@ -108,6 +120,7 @@ class SortedGroupInfo : GroupInfo, SortedNodeInfo {
         result = 31 * result + indexInParent.hashCode()
         result = 31 * result + path.hashCode()
         result = 31 * result + isReferenced.hashCode()
+        result = 31 * result + isShared.hashCode()
         return result
     }
 

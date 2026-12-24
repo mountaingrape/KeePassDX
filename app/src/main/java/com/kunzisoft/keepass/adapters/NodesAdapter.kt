@@ -30,6 +30,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.annotation.ColorInt
 import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.SortedList
@@ -81,6 +82,7 @@ class NodesAdapter(
     private var mShowNumberEntries: Boolean = true
     private var mShowTags: Boolean = false
     private var mShowUUID: Boolean = false
+    private var mShowKeeShare: Boolean = false
     private var mRecursiveNumberEntries: Boolean = false
     private var mOldVirtualGroup = false
     private var mVirtualGroup = false
@@ -160,6 +162,7 @@ class NodesAdapter(
         this.mShowNumberEntries = PreferencesUtil.showNumberEntries(context)
         this.mShowTags = PreferencesUtil.showTags(context)
         this.mShowUUID = PreferencesUtil.showUUID(context)
+        this.mShowKeeShare = PreferencesUtil.isKeeShareEnabled(context)
         this.mRecursiveNumberEntries = PreferencesUtil.recursiveNumberEntries(context)
 
         // Reinit textSize for all view type
@@ -199,6 +202,7 @@ class NodesAdapter(
             } else if (oldItem is SortedGroupInfo && newItem is SortedGroupInfo) {
                 typeContentTheSame = oldItem.numberOfChildEntries == newItem.numberOfChildEntries
                         && oldItem.notes == newItem.notes
+                        && oldItem.isShared == newItem.isShared
             }
             return typeContentTheSame
                     && oldItem.nodeId == newItem.nodeId
@@ -440,6 +444,7 @@ class NodesAdapter(
             } else {
                 holder.numberChildren?.visibility = View.GONE
             }
+            holder.keeShareBadge?.isVisible = mShowKeeShare && node.isShared
         }
 
         // Assign image
@@ -508,6 +513,7 @@ class NodesAdapter(
         var path: TextView? = itemView.findViewById(R.id.node_path)
         var otpDisplay: OtpDisplayView? = itemView.findViewById(R.id.node_otp_display)
         var numberChildren: TextView? = itemView.findViewById(R.id.node_child_numbers)
+        var keeShareBadge: ImageView? = itemView.findViewById(R.id.node_keeshare_badge)
         var attachmentIcon: ImageView? = itemView.findViewById(R.id.node_attachment_icon)
         var passkeyIcon: ImageView? = itemView.findViewById(R.id.node_passkey_icon)
     }
