@@ -57,6 +57,11 @@
             android:title="@string/enable_screenshot_mode_title"
             android:summary="@string/enable_screenshot_mode_summary"
             android:defaultValue="@bool/enable_screenshot_mode_key_default"/>
+        <SwitchPreferenceCompat
+            android:key="@string/enable_keeshare_key"
+            android:title="@string/keeshare_title"
+            android:summary="@string/enable_keeshare_summary"
+            android:defaultValue="@bool/enable_keeshare_default"/>
     </PreferenceCategory>
 
     <PreferenceCategory

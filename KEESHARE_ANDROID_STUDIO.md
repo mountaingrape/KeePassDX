@@ -96,7 +96,9 @@ clic destro → **Run 'KeeShareTest'**. Per tutti i test del database:
 
 ## 8. Usare KeeShare nell'app
 
-1. Apri il database (meglio una copia, durante le prove).
+1. Apri il database (meglio una copia, durante le prove) e attiva **KeeShare** in
+   **menu laterale → Impostazioni → Impostazioni app → Generale**: è spento in
+   partenza.
 2. Tieni premuto il gruppo da condividere e tocca **⋮ → Modifica**.
 3. In fondo al dialogo tocca **Condividi con KeeShare** per aprire le opzioni:
    - modalità: *Sincronizza* (in entrambi i sensi), *Importa* o *Esporta*;

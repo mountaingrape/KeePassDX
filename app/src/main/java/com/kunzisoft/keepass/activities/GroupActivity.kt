@@ -1069,6 +1069,7 @@ class GroupActivity : DatabaseLockActivity() {
         // nor when coming back from the choice of a container, not yet validated)
         val now = System.currentTimeMillis()
         if (mKeeSharePaused && mDatabase?.loaded == true
+            && PreferencesUtil.isKeeShareEnabled(this)
             && supportFragmentManager.findFragmentByTag(GroupEditDialogFragment.TAG_CREATE_GROUP) == null
             && now - lastKeeShareResumeSync > KEESHARE_RESUME_SYNC_INTERVAL) {
             lastKeeShareResumeSync = now
@@ -1137,7 +1138,8 @@ class GroupActivity : DatabaseLockActivity() {
             menu.findItem(R.id.menu_app_settings)?.isVisible = modeCondition
             menu.findItem(R.id.menu_merge_from)?.isVisible = mGroupViewModel.mergeFromDatabaseActionAllowed() && modeCondition
             menu.findItem(R.id.menu_save_copy_to)?.isVisible = mGroupViewModel.copyToDatabaseActionAllowed() && modeCondition
-            menu.findItem(R.id.menu_keeshare_sync)?.isVisible = mDatabase?.isKeeShareAllowed() == true && modeCondition
+            menu.findItem(R.id.menu_keeshare_sync)?.isVisible = PreferencesUtil.isKeeShareEnabled(context)
+                    && mDatabase?.isKeeShareAllowed() == true && modeCondition
             menu.findItem(R.id.menu_about)?.isVisible = modeCondition
             menu.findItem(R.id.menu_contribute)?.apply {
                 title = getString(if (BuildConfig.CLOSED_STORE) R.string.get_keepro else R.string.contribute)

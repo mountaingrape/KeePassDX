@@ -1496,7 +1496,7 @@ open class DatabaseTaskNotificationService : LockNotificationService(), Progress
      * or schedule it after the one running
      */
     private fun requestKeeShareSync(database: ContextualDatabase) {
-        if (!database.loaded)
+        if (!database.loaded || !PreferencesUtil.isKeeShareEnabled(this))
             return
         val configured = database.getKeeShareGroups().any { (group, _) ->
             KeeShareSettings.getContainerUri(

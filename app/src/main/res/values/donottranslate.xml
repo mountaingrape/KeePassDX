@@ -75,6 +75,8 @@
     <bool name="show_database_action_messages_default" translatable="false">true</bool>
     <string name="enable_keep_screen_on_key" translatable="false">enable_keep_screen_on_key</string>
     <bool name="enable_keep_screen_on_default" translatable="false">true</bool>
+    <string name="enable_keeshare_key" translatable="false">enable_keeshare_key</string>
+    <bool name="enable_keeshare_default" translatable="false">false</bool>
     <string name="enable_screenshot_mode_key" translatable="false">enable_screenshot_mode_key</string>
     <bool name="enable_screenshot_mode_key_default" translatable="false">false</bool>
     <string name="auto_focus_search_key" translatable="false">auto_focus_search_key</string>

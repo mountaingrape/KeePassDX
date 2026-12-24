@@ -103,6 +103,9 @@ App layer (`app/`):
   group (`GroupEditDialogFragment`) has a collapsed panel, `KeeShareEditView` (type,
   password, keep groups, container chosen or created with SAF). A single OK saves the
   group and the share, only validated and saved if modified; Cancel discards both.
+- `PreferencesUtil.isKeeShareEnabled`: app setting "KeeShare", disabled by default. When
+  disabled no synchronization starts and the drawer item and the panel are hidden; the
+  references and the containers already configured are kept.
 - `UpdateGroupRunnable` keeps the current custom data of the group: the group
   info of the edit dialog can hold an older KeeShare reference.
 - `utils/UriUtil` keeps the persisted permissions of container URIs.

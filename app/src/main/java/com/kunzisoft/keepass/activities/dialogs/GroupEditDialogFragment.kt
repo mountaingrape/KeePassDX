@@ -51,6 +51,7 @@ import com.kunzisoft.keepass.database.element.DateInstant
 import com.kunzisoft.keepass.database.element.icon.IconImage
 import com.kunzisoft.keepass.keeshare.KeeShareSettings
 import com.kunzisoft.keepass.model.GroupInfo
+import com.kunzisoft.keepass.settings.PreferencesUtil
 import com.kunzisoft.keepass.utils.UriUtil.takeUriPermission
 import com.kunzisoft.keepass.utils.getParcelableCompat
 import com.kunzisoft.keepass.view.DateTimeEditFieldView
@@ -183,7 +184,8 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
         tagsContainerView.visibility = if (database.allowTags()) View.VISIBLE else View.GONE
 
         // Only an existing group can be shared
-        val group = if (mEditGroupDialogAction == UPDATE && database.isKeeShareAllowed())
+        val group = if (mEditGroupDialogAction == UPDATE && database.isKeeShareAllowed()
+            && PreferencesUtil.isKeeShareEnabled(requireContext()))
             mGroupInfo.nodeId?.let { database.getGroupById(it) } else null
         keeShareView.visibility = if (group != null) View.VISIBLE else View.GONE
         group?.let {

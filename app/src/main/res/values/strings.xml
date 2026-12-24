@@ -822,6 +822,7 @@
     <string name="first_chars">First chars</string>
     <string name="check">Check</string>
     <string name="keeshare_title">KeeShare</string>
+    <string name="enable_keeshare_summary">Synchronize the groups shared with KeePassXC. When disabled, the shared groups are not updated on this device.</string>
     <string name="keeshare_configure">Share with KeeShare</string>
     <string name="menu_keeshare_sync">Synchronize KeeShare</string>
     <string name="keeshare_synchronizing">Synchronizing shares</string>
