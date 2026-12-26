@@ -245,6 +245,9 @@ class GroupEditDialogFragment : DatabaseDialogFragment() {
             expirationView.setOnDateClickListener = { dateInstant ->
                 mGroupEditViewModel.requestDateTimeSelection(dateInstant)
             }
+            keeShareView.onHelpClickListener = {
+                KeeShareHelpDialogFragment().show(parentFragmentManager, KeeShareHelpDialogFragment.TAG)
+            }
             keeShareView.onGeneratePasswordClickListener = {
                 mKeyGeneratorLauncher?.let { KeyGeneratorActivity.launch(requireActivity(), it) }
             }

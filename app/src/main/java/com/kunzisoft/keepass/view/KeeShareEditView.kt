@@ -54,7 +54,6 @@ class KeeShareEditView @JvmOverloads constructor(
     private val headerView: TextView
     private val panelView: View
     private val typeView: MaterialAutoCompleteTextView
-    private val helpView: View
     private val settingsView: View
     private val passwordContainerView: TextInputLayout
     private val passwordView: TextView
@@ -82,6 +81,7 @@ class KeeShareEditView @JvmOverloads constructor(
             updateContainer()
         }
 
+    var onHelpClickListener: (() -> Unit)? = null
     var onGeneratePasswordClickListener: (() -> Unit)? = null
     var onChooseContainerClickListener: (() -> Unit)? = null
     var onCreateContainerClickListener: (() -> Unit)? = null
@@ -92,7 +92,6 @@ class KeeShareEditView @JvmOverloads constructor(
         headerView = findViewById(R.id.keeshare_header)
         panelView = findViewById(R.id.keeshare_panel)
         typeView = findViewById(R.id.keeshare_type)
-        helpView = findViewById(R.id.keeshare_help)
         settingsView = findViewById(R.id.keeshare_settings)
         passwordContainerView = findViewById(R.id.keeshare_password_container)
         passwordView = findViewById(R.id.keeshare_password)
@@ -112,7 +111,7 @@ class KeeShareEditView @JvmOverloads constructor(
                 scrollToPanel()
         }
         findViewById<View>(R.id.keeshare_help_button).setOnClickListener {
-            helpView.isVisible = !helpView.isVisible
+            onHelpClickListener?.invoke()
         }
         findViewById<View>(R.id.keeshare_password_generate).setOnClickListener {
             onGeneratePasswordClickListener?.invoke()
@@ -147,6 +146,8 @@ class KeeShareEditView @JvmOverloads constructor(
         passwordView.text = reference?.password ?: ""
         keepGroupsView.isChecked = reference?.keepGroups ?: true
         containerUri = savedContainerUri
+        // Directly show the options of a shared group
+        setExpanded(reference?.isActive == true)
     }
 
     fun setPassword(password: String) {
@@ -230,7 +231,6 @@ class KeeShareEditView @JvmOverloads constructor(
             KEY_SUPER_STATE to super.onSaveInstanceState(),
             KEY_INITIALIZED to (mInitialized || mRestored),
             KEY_EXPANDED to panelView.isVisible,
-            KEY_HELP to helpView.isVisible,
             KEY_TYPE to type,
             KEY_CONTAINER_URI to containerUri
         )
@@ -243,7 +243,6 @@ class KeeShareEditView @JvmOverloads constructor(
         )
         mRestored = bundle.getBoolean(KEY_INITIALIZED)
         setExpanded(bundle.getBoolean(KEY_EXPANDED))
-        helpView.isVisible = bundle.getBoolean(KEY_HELP)
         type = bundle.getInt(KEY_TYPE)
         containerUri = BundleCompat.getParcelable(bundle, KEY_CONTAINER_URI, Uri::class.java)
     }
@@ -252,7 +251,6 @@ class KeeShareEditView @JvmOverloads constructor(
         private const val KEY_SUPER_STATE = "KEY_SUPER_STATE"
         private const val KEY_INITIALIZED = "KEY_INITIALIZED"
         private const val KEY_EXPANDED = "KEY_EXPANDED"
-        private const val KEY_HELP = "KEY_HELP"
         private const val KEY_TYPE = "KEY_TYPE"
         private const val KEY_CONTAINER_URI = "KEY_CONTAINER_URI"
     }

@@ -100,9 +100,10 @@ App layer (`app/`):
   load, merge, reload and every save; a request during a running sync is queued.
 - `GroupActivity`: drawer item "Synchronize KeeShare", sync on resume throttled
   to 60 s and not started while a group is edited. The edit dialog of an existing
-  group (`GroupEditDialogFragment`) has a collapsed panel, `KeeShareEditView` (type,
-  password, keep groups, container chosen or created with SAF, help shown by the "?"
-  button). A single OK saves the group and the share, only validated and saved if
+  group (`GroupEditDialogFragment`) has a collapsible panel, `KeeShareEditView` (type,
+  password, keep groups, container chosen or created with SAF), initially open only if
+  the share is active. Its "?" button opens the help in a bottom sheet
+  (`KeeShareHelpDialogFragment`). A single OK saves the group and the share, only validated and saved if
   modified; Cancel discards both.
 - `GroupDialogFragment` shows the share read-only, without its password.
 - `SortedGroupInfo.isShared` (active reference) shows a badge on the icon of the group
